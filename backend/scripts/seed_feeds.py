@@ -27,7 +27,7 @@ logging.basicConfig(
 logger = logging.getLogger("seed_feeds")
 
 # Hard cap on new articles per run — every inserted article gets embedded
-# by the next cron, and embedding costs OpenAI credits. Capping ingestion
+# by the next cron, and embedding uses API quota. Capping ingestion
 # is what actually caps spend; the embed cron just drains whatever's queued.
 MAX_ARTICLES_PER_RUN = int(os.getenv("MAX_ARTICLES_PER_RUN", "5"))
 

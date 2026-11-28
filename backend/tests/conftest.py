@@ -2,7 +2,7 @@
 Shared fixtures and pytest configuration for the TrendLens test suite.
 
 Markers:
-    integration — tests that require live services (Qdrant, OpenAI API).
+    integration — tests that require live services (Qdrant, Gemini API).
                   Skip with:  pytest -m "not integration"
                   Run alone:  pytest -m "integration"
 """
@@ -19,7 +19,7 @@ from src.storage.schema import create_schema
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "integration: marks tests that need live services (Qdrant, OpenAI)",
+        "integration: marks tests that need live services (Qdrant, Gemini)",
     )
 
 

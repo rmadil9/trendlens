@@ -38,7 +38,7 @@ const STEPS = [
   },
   {
     title: "Answer",
-    text: "GPT-4o-mini synthesizes a response grounded in those articles, with citations.",
+    text: "Gemini synthesizes a response grounded in those articles, with citations.",
     Icon: ChatIcon,
   },
 ];

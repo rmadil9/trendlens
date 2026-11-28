@@ -15,7 +15,7 @@ def build_prompt(chunks: list[dict], question: str) -> tuple[str, str]:
       - user_prompt goes into the 'user' role message
 
     Why split instead of one big string?
-    Chat models (GPT-4o-mini) treat 'system' and 'user' differently.
+    Chat models treat 'system' and 'user' differently.
     System = persistent instructions the model treats as authoritative.
     User = the turn it's responding to. Mixing them into one string weakens both.
     """

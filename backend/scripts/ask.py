@@ -7,7 +7,7 @@ import sys
 import logging
 from dotenv import load_dotenv
 
-load_dotenv(dotenv_path=".env")  # must run before any module reads OPENAI_API_KEY
+load_dotenv(dotenv_path=".env")  # must run before any module reads GEMINI_API_KEY
 
 from src.storage.vector_store import get_client, ensure_collection
 from src.retrieval.retriever import retrieve

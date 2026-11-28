@@ -52,7 +52,7 @@ class TestCutoffTimestamp:
 
 
 # ── integration tests — end-to-end hybrid retrieval ──────────────────────────
-# Requires: Qdrant running, OPENAI_API_KEY set.
+# Requires: Qdrant running, GEMINI_API_KEY set.
 
 @pytest.mark.integration
 class TestHybridRetrieveE2E:

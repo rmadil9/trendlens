@@ -34,7 +34,7 @@ jobs:
           key: huggingface-cross-encoder-ms-marco-MiniLM-L-6-v2
 
       # Unit tests only — deterministic, no external API/service dependency.
-      # Anything requiring live Qdrant/OpenAI is tagged @pytest.mark.integration
+      # Anything requiring live Qdrant/Gemini is tagged @pytest.mark.integration
       # (see backend/tests/README.md) and stays local-only for now.
       - name: Run unit tests
         run: pytest -m "not integration" -v

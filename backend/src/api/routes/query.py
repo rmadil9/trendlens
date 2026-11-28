@@ -6,6 +6,7 @@ from qdrant_client import QdrantClient
 from src.api.dependencies import get_qdrant
 from src.api.models.request import QueryRequest
 from src.api.models.response import QueryResponse, Source
+from src.errors import ProviderRateLimitError
 from src.generation.generator import generate_answer
 from src.generation.prompt import NO_RELEVANT_INFO_MESSAGE
 from src.retrieval.retriever import retrieve
@@ -14,6 +15,8 @@ from src.retrieval.sources import dedupe_sources
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+LIMIT_MESSAGE = "Limit reached, try again later."
 
 
 @router.post("/query", response_model=QueryResponse)
@@ -29,6 +32,10 @@ def query(body: QueryRequest, qdrant: QdrantClient = Depends(get_qdrant)) -> Que
         # be misleading.
         sources = [] if answer.strip() == NO_RELEVANT_INFO_MESSAGE else _build_sources(chunks)
         return QueryResponse(answer=answer, sources=sources)
+    except ProviderRateLimitError as e:
+        logger.warning("Query refused by provider limit: %s", e)
+        # 429, not 500: nothing is broken, and the UI shows this text as-is.
+        raise HTTPException(status_code=429, detail=LIMIT_MESSAGE) from e
     except Exception as e:
         logger.exception("Query failed for question=%r", body.question)
         # Re-raise as 500 so the client gets a proper JSON error, not an HTML traceback

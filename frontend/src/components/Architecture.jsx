@@ -1,8 +1,8 @@
 const ARCH_POINTS = [
   { label: "Backend", text: "FastAPI (Python), async, serves the query API." },
   { label: "Vector store", text: "Qdrant with native metadata filtering for time-weighted retrieval." },
-  { label: "Embeddings", text: "OpenAI text-embedding-3-small; swappable via config." },
-  { label: "Generation", text: "GPT-4o-mini with source-citation prompting." },
+  { label: "Embeddings", text: "Gemini gemini-embedding-2, isolated behind one module." },
+  { label: "Generation", text: "Gemini 3.5 Flash-Lite with a 3.1 Flash-Lite fallback and source-citation prompting." },
   { label: "Metadata & dedup", text: "SQLite tracks articles and ingestion state." },
   { label: "Scheduling", text: "APScheduler polls RSS feeds; event-driven ingestion (RabbitMQ) is planned." },
 ];
