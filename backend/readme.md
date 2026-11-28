@@ -18,15 +18,16 @@ not just similar content.
 1. **Ingestion** — RSS feeds are polled on a schedule. Articles are
    fetched, cleaned, and deduplicated.
 2. **Processing** — Articles are split into chunks with metadata
-   (source, date, title) and embedded using OpenAI's
-   text-embedding-3-small model.
+   (source, date, title) and embedded using Google's
+   gemini-embedding-2 model.
 3. **Storage** — Embeddings are stored in Qdrant (vector search).
    Article metadata lives in SQLite (deduplication, tracking).
 4. **Retrieval** — User queries are embedded, then matched against
    chunks filtered by time window. "This week" only searches the
    last 7 days.
 5. **Generation** — Retrieved chunks are assembled into a prompt.
-   GPT-4o-mini synthesizes an answer with source citations.
+   Gemini 3.5 Flash-Lite synthesizes an answer with source citations
+   (Gemini 3.1 Flash-Lite takes over when its limit is reached).
 
 ## Architecture
 
@@ -37,14 +38,14 @@ tradeoffs, and engineering reasoning.
 
 ### Prerequisites
 - Docker and Docker Compose
-- OpenAI API key
+- Gemini API key
 
 ### Run locally
 ```bash
 git clone https://github.com/rmadil9/trendlens.git
 cd trendlens
-cp .env.example .env
-# Add your OPENAI_API_KEY to .env
+cp backend/.env.example backend/.env
+# Add your GEMINI_API_KEY to backend/.env
 
 # Start infrastructure
 docker compose up qdrant -d
@@ -52,7 +53,8 @@ docker compose up qdrant -d
 # Start backend
 cd backend
 pip install -r requirements.txt
-python scripts/seed_feeds.py    # Initial ingestion
+python -m scripts.seed_feeds        # fetch articles
+python -m src.ingestion.pipeline    # embed them into Qdrant
 uvicorn src.api.main:app --reload
 
 # Start frontend (separate terminal)
@@ -68,7 +70,7 @@ Four containers — nginx (TLS + static + `/api` proxy), backend, qdrant,
 certbot. Only nginx publishes ports.
 ```bash
 cp .env.example .env                    # DOMAIN, CERTBOT_EMAIL
-cp backend/.env.example backend/.env    # OPENAI_API_KEY
+cp backend/.env.example backend/.env    # GEMINI_API_KEY
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 Certificate bootstrap and crontab install are in the
@@ -79,7 +81,9 @@ Certificate bootstrap and crontab install are in the
 
 I tested the system against 15 curated queries across 5 categories
 (basic retrieval, time-weighting, specificity, edge cases, answer
-quality). Results:
+quality). Results below were measured on the earlier OpenAI models
+(`text-embedding-3-small`, `gpt-4o-mini`). They have not been re-measured on
+Gemini.
 
 
 | Metric | Score |
@@ -105,10 +109,10 @@ detailed scoring.
 
 | Component | Choice | Why |
 |---|---|---|
-| Embedding | text-embedding-3-small (OpenAI) | Higher retrieval quality, parameterized for swap to local model |
+| Embedding | gemini-embedding-2 (Google, 768 dimensions) | Free tier, isolated behind one module |
 | Vector Store | Qdrant (dense + BM25 sparse, RRF fusion) | Native metadata filtering plus hybrid search for named-entity precision |
 | Reranking | Cross-encoder (`ms-marco-MiniLM-L-6-v2`, local) | Cleans up fused candidates before generation |
-| Generation | GPT-4o-mini (OpenAI) | Cost-effective, strong instruction following |
+| Generation | gemini-3.5-flash-lite, fallback gemini-3.1-flash-lite | Free tier; the fallback has its own allowance |
 | Backend | FastAPI (Python) | Async, auto-docs, Python-native |
 | Frontend | React + Vite | Polished interactive UI |
 | Web tier | nginx | TLS, static serving, `/api` proxy, edge rate limiting |

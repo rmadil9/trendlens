@@ -3,9 +3,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 # No genuine natural-language question approaches this. The cap is a
-# correctness fix as much as a cost one: text-embedding-3-small rejects inputs
-# over 8191 tokens, and embedder.py has no handler for that error — so an
-# oversized question currently becomes an unhandled 500 rather than a clear
+# correctness fix as much as a quota one: the embedding model rejects inputs
+# over 8192 tokens, which would surface as a 500 rather than a clear
 # rejection. Validating at the boundary turns it into a 422 that says why.
 #
 # nginx independently caps the request body at 16k (see nginx/templates/), which

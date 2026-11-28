@@ -1,6 +1,6 @@
 # TrendLens Test Suite
 
-This suite is divided into fast, deterministic **Unit Tests** (no network/external database) and **Integration Tests** (requires a running Qdrant instance and OpenAI API key).
+This suite is divided into fast, deterministic **Unit Tests** (no network/external database) and **Integration Tests** (requires a running Qdrant instance and Gemini API key).
 
 ## Running Tests
 
@@ -20,10 +20,10 @@ This suite is divided into fast, deterministic **Unit Tests** (no network/extern
 
 ## Integration Tests (`@pytest.mark.integration`)
 
-- `test_retriever.py`: End-to-end semantic pipeline test validating Dense + Sparse + RRF fusion + CrossEncoder Reranking using live Qdrant and OpenAI.
+- `test_retriever.py`: End-to-end semantic pipeline test validating Dense + Sparse + RRF fusion + CrossEncoder Reranking using live Qdrant and Gemini.
 
 ## Remaining Test Gaps (Suggested Next Steps)
 
 - **API Endpoint Tests:** Needs FastAPI `TestClient` to test route behavior for `/api/query` and `/health`.
-- **Generation & Prompting:** Mock the GPT-4o-mini generation call to ensure context injection and citation assembly logic is flawless.
+- **Generation & Prompting:** Mock the generation call to ensure context injection and citation assembly logic is flawless.
 - **Full Pipeline E2E:** A complete integration test pushing an actual RSS XML down the entire ingestion pipeline to final Qdrant storage.

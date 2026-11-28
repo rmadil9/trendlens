@@ -1,6 +1,6 @@
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 @dataclass
@@ -49,12 +49,38 @@ def get_articles_since(conn: sqlite3.Connection, since: datetime) -> list[sqlite
     ).fetchall()
 
 
-def get_unembedded_articles(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Fetch articles not yet embedded into Qdrant — the embed cron's work queue."""
+def get_unembedded_articles(
+    conn: sqlite3.Connection, since: datetime | None = None
+) -> list[sqlite3.Row]:
+    """Fetch articles not yet embedded into Qdrant — the embed cron's work queue.
+
+    Newest first. With `since`, older articles are left out of the queue.
+    """
     return conn.execute(
         "SELECT id, url, title, source, published_at, raw_text "
-        "FROM articles WHERE is_embedded = 0"
+        "FROM articles WHERE is_embedded = 0 AND published_at >= ? "
+        "ORDER BY published_at DESC",
+        (_to_stored_format(since) if since else "",),   # every date sorts after ""
     ).fetchall()
+
+
+def mark_for_reembedding(conn: sqlite3.Connection, since: datetime) -> int:
+    """Put articles published after `since` back on the embed queue.
+
+    Needed after changing the embedding model. Returns how many were reset.
+    """
+    cursor = conn.execute(
+        "UPDATE articles SET is_embedded = 0 WHERE is_embedded = 1 AND published_at >= ?",
+        (_to_stored_format(since),),
+    )
+    conn.commit()
+    return cursor.rowcount
+
+
+def _to_stored_format(moment: datetime) -> str:
+    # published_at is text, so comparisons only work in the exact format the
+    # fetcher writes (UTC, trailing Z). `moment` must be timezone-aware.
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def mark_embedded(conn: sqlite3.Connection, article_id: int) -> None:

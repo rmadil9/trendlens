@@ -43,11 +43,11 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
-      - ./backend/.env              # OPENAI_API_KEY — never baked into a layer
+      - ./backend/.env              # GEMINI_API_KEY — never baked into a layer
     environment:
       QDRANT_HOST: qdrant           # Docker DNS resolves service names
       QDRANT_PORT: "6333"
-      QDRANT_COLLECTION: trendlens_hybrid
+      QDRANT_COLLECTION: trendlens_gemini
       SQLITE_PATH: /app/data/trendlens.db
       # Same-origin means the browser never runs a CORS check in production,
       # so this is defence in depth rather than the control anything relies on.

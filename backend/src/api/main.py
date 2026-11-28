@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-load_dotenv()  # must run before any module reads OPENAI_API_KEY from the environment
+load_dotenv()  # must run before any module reads GEMINI_API_KEY or model settings from the environment
 
 from src.api.routes import health, query
 from src.storage.vector_store import ensure_collection, get_client
@@ -49,7 +49,7 @@ app = FastAPI(
 # not do: CORS is enforced by browsers, not by servers. It never stopped curl or
 # a script — those were always able to reach this API. What "*" did allow was
 # any website on the internet building a frontend against this backend, funding
-# their traffic with this project's OpenAI key. Direct scripted abuse is the
+# their traffic with this project's API key. Direct scripted abuse is the
 # rate limiter's job (nginx, limit_req); this handles browser-origin abuse.
 # The two controls are complementary, not redundant.
 ALLOWED_ORIGINS = [

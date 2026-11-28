@@ -72,13 +72,13 @@ iteration, polish.
 | `ingestion/cleaner.py` | HTML → plain text, strips paywalled/stub articles |
 | `storage/article_store.py`, `schema.py`, `database.py` | SQLite persistence — dedup by URL, embed-queue tracking via `is_embedded` |
 | `ingestion/chunker.py` | Splits article text into overlapping, word-bounded chunks |
-| `ingestion/embedder.py` | OpenAI embeddings, batched, lazily-initialized client |
+| `ingestion/embedder.py` | Gemini embeddings over HTTP, batched, with retry |
 | `storage/vector_store.py` | Qdrant collection lifecycle, idempotent upsert via deterministic point IDs |
 | `ingestion/pipeline.py` | Orchestrates chunk → embed → upsert for unembedded rows |
 | `retrieval/retriever.py` | Parses time phrase → filtered vector search |
 | `retrieval/sources.py` | Dedupes chunks into a canonical source list (shared by API and CLI) |
 | `generation/prompt.py` | Builds system/user prompt from chunks + question |
-| `generation/generator.py` | Calls GPT-4o-mini with retry, returns the answer string |
+| `generation/generator.py` | Calls Gemini with retry and a fallback model, returns the answer string |
 | `api/main.py`, `routes/`, `models/`, `dependencies.py` | FastAPI HTTP layer, DI for the Qdrant client |
 | `retrieval/reranker.py` | Cross-encoder rerank of the fused candidate set |
 | `ingestion/sparse_embedder.py` | BM25 sparse vectors via fastembed, for the hybrid search's keyword leg |
@@ -92,7 +92,7 @@ iteration, polish.
 → fetch + clean → insert into SQLite with `is_embedded=0` (duplicates
 silently skipped via the `url` UNIQUE constraint) → `run_embed.sh` (cron,
 hourly at :05, a fixed 5-minute buffer after ingest) → `pipeline.py` pulls
-all `is_embedded=0` rows → chunk → embed (OpenAI) → upsert into Qdrant →
+all `is_embedded=0` rows → chunk → embed (Gemini) → upsert into Qdrant →
 flip `is_embedded=1`.
 
 **Data flow — query path:**
@@ -101,7 +101,7 @@ User question + selected time window (React UI or CLI) → nginx `/api/query`
 cutoff → `embed_text()` (dense) and `embed_text_sparse()` (BM25) → two
 Qdrant `Prefetch` legs, each filtered to that cutoff, fused server-side
 with RRF → `rerank()` cuts the fused candidates to `RETRIEVAL_K=5` →
-`build_prompt()` assembles system + user messages → GPT-4o-mini →
+`build_prompt()` assembles system + user messages → Gemini →
 `dedupe_sources()` → JSON `{answer, sources}` → rendered in React.
 
 **Failure boundaries:**
@@ -112,8 +112,10 @@ with RRF → `rerank()` cuts the fused candidates to `RETRIEVAL_K=5` →
 | Article fetch fails, or text is too short (paywall/stub) | Article silently dropped, never inserted |
 | Duplicate URL | Silently skipped via SQLite UNIQUE constraint — `insert_article()` returns `False` |
 | Chunk/embed fails for one article | Caught in `pipeline.py`; that article stays `is_embedded=0` and is retried on the next cron run, rest of the batch is unaffected |
-| OpenAI chat completion transient failure (rate limit, timeout, 5xx) | `tenacity` retry, 3 attempts, exponential backoff, in `generator.py` |
-| OpenAI embedding call transient failure | **No retry wrapper** — `embedder.py` has no `tenacity` decorator, unlike `generator.py`. Inconsistent; a transient failure here currently propagates and fails the whole ingestion run or query |
+| Chat completion transient failure (timeout, connection, 5xx) | `tenacity` retry, 3 attempts, exponential backoff, in `generator.py` |
+| Answer model's quota used up (429) | `generator.py` asks `LLM_FALLBACK_MODEL`; if it also refuses, the API returns 429 "Limit reached, try again later." |
+| Embedding transient failure (timeout, connection, 5xx) | `tenacity` retry, 3 attempts, in `embedder.py` |
+| Embedding quota used up (429) | `pipeline.py` stops the run and the queue waits for the next one; a query returns 429 |
 | No chunks in the requested time window | `retrieve()` returns `[]`, `generate_answer()` returns a canned "I don't know" message — no crash, no hallucination |
 | Qdrant unreachable at API startup | `ensure_collection()` in the FastAPI `lifespan` raises — the app fails to start loudly rather than serving in a broken half-up state |
 | Exception inside `/query` | Caught, logged with traceback, client gets a clean `500` JSON error instead of a raw traceback |
@@ -222,7 +224,7 @@ retrieval-latency concern (see section 11).
 ## 5. Retrieval and Generation
 
 **Retrieval approach:** Hybrid. `retrieve()` issues two Qdrant `Prefetch`
-legs — dense (cosine over `text-embedding-3-small`) and sparse (BM25 via
+legs — dense (cosine over `gemini-embedding-2`) and sparse (BM25 via
 fastembed's `Qdrant/bm25`) — fused server-side with RRF
 (`FusionQuery(fusion=Fusion.RRF)`), then reranks the fused candidates with
 a local cross-encoder (`ms-marco-MiniLM-L-6-v2`) and cuts to
@@ -243,12 +245,11 @@ unrelated top-5 still gets handed to the LLM, and the refusal guardrail is
 the only thing between that and a hallucinated answer. What changed is how
 often that situation arises, not what happens when it does.
 
-**Embedding model:** `text-embedding-3-small` (OpenAI API) over a local
-model like `all-MiniLM-L6-v2` — chose retrieval quality over the
-zero-marginal-cost of local inference; at this corpus size the API cost is
-negligible (see section 7). `DIMENSIONS=1536` is isolated in
-`embedder.py` and consumed once by `vector_store.py`'s collection config,
-so swapping models later is a two-file change.
+**Embedding model:** `gemini-embedding-2` (Google API), requested at
+`DIMENSIONS=768`. Questions and articles are marked with different text
+prefixes (`embedder.py`), which this model uses in place of a task-type field.
+The model and size are constants, not env vars, because changing either needs a
+new Qdrant collection and a re-embed.
 
 **Time-weighted retrieval mechanics:** The time window now arrives as an
 explicit parameter from the UI's segmented control (`today` / `week` /
@@ -279,9 +280,11 @@ to ask for it at all.
    `[Source, Date]`, bold key entities, keep answers to 3-5 bullets or up
    to 2 short paragraphs)
 
-**LLM choice:** `gpt-4o-mini` over `gpt-4o` — cost-effective and, per the
-eval, sufficient for grounded synthesis at this task's difficulty; no
-observed faithfulness gap that pointed at needing a stronger model.
+**LLM choice:** `gemini-3.5-flash-lite`, with `gemini-3.1-flash-lite` taking
+over when its quota is used up. Chosen for the free tier after the OpenAI credit
+ran out; `gemini-3.8-flash` was tried first but kept returning "high demand"
+(503) and has a much smaller free allowance. Answer quality on this model has
+not been evaluated.
 
 **Hallucination guardrails:** (a) explicit "use ONLY the provided
 articles" instruction, (b) an explicit refusal sentence the model must use
@@ -295,7 +298,7 @@ no notion of *partial* relevance, causing a dual-mode "partial answer +
 refusal" bug — fixed, see Iteration log.
 
 **Configuration parameters:** `RETRIEVAL_K=5`, `RETRIEVAL_CANDIDATES=20`,
-`RERANK_MODEL`, `TEMPERATURE=0.2`, `MAX_TOKENS=1024` — all
+`RERANK_MODEL`, `TEMPERATURE=0.2`, `MAX_TOKENS=4096` (it also covers the model's hidden reasoning) — all
 environment-overridable except temperature/max_tokens, which are hardcoded
 constants in `generator.py` rather than env vars (inconsistent with the
 others, minor). `MAX_QUESTION_LENGTH=1000` caps question length in
@@ -387,6 +390,14 @@ scores:**
 
 ### Iteration log
 
+**2026-11-28 — moved embeddings and generation from OpenAI to Gemini.** The
+OpenAI credit ran out, so nothing could be embedded or answered. Embeddings are
+now `gemini-embedding-2` at 768 dimensions in a new `trendlens_gemini`
+collection (old collections left untouched); answers use `gemini-3.5-flash-lite`
+with a `gemini-3.1-flash-lite` fallback. The pipeline embeds only the last 30
+days, the widest window a query can ask for. The scores in this section were
+measured on the OpenAI models and have not been re-run.
+
 **2026-07-13 — added hybrid (dense+BM25) search and cross-encoder reranking
 to fix query #7's documented precision failure.** The original eval (below)
 flagged query #7 ("What did Anthropic say about Alibaba's Claude cloning
@@ -469,7 +480,7 @@ at startup if Qdrant is unreachable (fail-fast over serving broken), and
 per-request errors return a clean 500 instead of leaking a traceback.
 
 **Security considerations:**
-- *API keys* — `OPENAI_API_KEY` lives in `backend/.env`, which is
+- *API keys* — `GEMINI_API_KEY` lives in `backend/.env`, which is
   `.gitignore`'d (verified — never committed)
 - *Prompt injection* — **not defended against.** Article text is inserted
   directly into the LLM context. A malicious or compromised RSS source
@@ -482,12 +493,11 @@ per-request errors return a clean 500 instead of leaking a traceback.
   ingesting arbitrary/user-submitted sources.
 - *Input validation* — `QueryRequest` rejects blank questions and caps
   length at `MAX_QUESTION_LENGTH=1000`; nginx independently caps the
-  request body at 16k. The cap is a correctness fix as much as a cost one:
-  `text-embedding-3-small` rejects inputs over 8191 tokens and
-  `embedder.py` has no handler for that error, so an oversized question
-  previously became an unhandled 500 rather than a clear rejection.
+  request body at 16k. The cap is a correctness fix as much as a quota one: an
+  input over the embedding model's token limit would otherwise surface as an
+  unhandled 500 rather than a clear rejection.
 - *Rate limiting* — enforced at nginx via `limit_req`, two zones: 30r/s
-  for static assets, 20r/m (burst 10) for `/api`. Deliberately at the edge
+  for static assets, 5r/m (burst 5) for `/api`. Deliberately at the edge
   rather than in the app: `/query` runs a synchronous CPU-bound
   cross-encoder rerank inside an async handler, so it blocks the event
   loop for its duration. Rejecting a flood before a Python worker is
@@ -496,7 +506,7 @@ per-request errors return a clean 500 instead of leaking a traceback.
 - *No authentication* on `/query` — still true, and still the largest
   accepted risk now that the service is public. The rate limit bounds
   abuse; it does not prevent it. Anyone who finds the URL can spend the
-  owner's OpenAI budget at 20 requests/minute.
+  owner's model quota at 5 requests/minute per address.
 - *CORS* — `ALLOWED_ORIGINS` env var, set to `https://trendlens.adil9.tech`
   in production, defaulting to `http://localhost:5173`.
   **Correction:** this section previously claimed CORS was locked to
@@ -508,7 +518,7 @@ per-request errors return a clean 500 instead of leaking a traceback.
   browsers, not servers. `"*"` never made the API reachable by anyone who
   couldn't already reach it with `curl`. What it did allow was any website
   building a frontend against this backend and funding its traffic with
-  this project's OpenAI key. Direct scripted abuse is the rate limiter's
+  this project's API key. Direct scripted abuse is the rate limiter's
   job. The two controls are complementary, not redundant — and since the
   production deployment is same-origin (section 9), the browser never runs
   a CORS check at all. It is defence in depth against a future
@@ -522,30 +532,17 @@ per-request errors return a clean 500 instead of leaking a traceback.
   slightly larger risk than when the service was local-only, since the
   attack surface includes anyone who can get text into one of the 6 feeds.
 
-**Cost breakdown — estimate, not a billing-dashboard figure** (I don't
-have access to your OpenAI usage dashboard; this is computed from known
-pricing and the actual token volumes this session generated):
-- *Ingestion:* corpus currently at 203 articles / 636 chunks in Qdrant.
-  At ~650 tokens/chunk (500 words × ~1.3 tokens/word) and
-  `text-embedding-3-small`'s $0.02/1M-token rate, embedding the whole
-  corpus so far costs roughly **$0.008** — under a cent.
-- *Per query:* ~5 chunks × ~650 tokens + prompt overhead ≈ 3,500 input
-  tokens, ~300-400 output tokens on `gpt-4o-mini`. At roughly
-  $0.15/1M input + $0.60/1M output, that's **~$0.0008/query** — the two
-  15-query eval runs in this session cost on the order of **2-3 cents**
-  total.
-- **Take this as a rough sanity check, not ground truth** — confirm actual
-  spend at platform.openai.com/usage against the project's specific
-  API key.
+**Cost and quota:** both models run on Gemini's free tier, so the limit is
+requests and tokens per minute and per day rather than money. Estimates: one
+question is about 4,000 generation tokens plus one small embedding request;
+ingestion at `MAX_ARTICLES_PER_RUN=5` is at most about 120 embedding requests
+and 275,000 tokens a day. The account's actual limits are shown in Google AI
+Studio.
 
-**Cost optimization levers already in place:** `MAX_ARTICLES_PER_RUN` cap
-on ingestion (bounds how much gets embedded per cron run — the actual
-spend-control knob, since embedding is what costs money, not ingestion
-itself), embedding batching (`BATCH_SIZE=100`, one network round-trip
-instead of N), `gpt-4o-mini` over `gpt-4o`, `is_embedded` flag preventing
-re-embedding already-processed articles, `RETRIEVAL_K=5` keeping prompts
-small. Not yet in place: cost alerting/budget caps (listed in section 11
-as a scale-time addition).
+**Levers already in place:** `MAX_ARTICLES_PER_RUN` caps ingestion (the knob
+for embedding quota), the 30-day embed cutoff, embedding batching
+(`BATCH_SIZE=20`), the `is_embedded` flag preventing re-embedding, and
+`RETRIEVAL_K=5` keeping prompts small.
 
 ## 8. Developer Experience
 
@@ -591,7 +588,7 @@ single `test_day2.py` — article store (in-memory SQLite), cleaner, fetcher
 (mocked HTTP), ingestion+storage (chunk boundaries, embedder payloads,
 Qdrant ops), retrieval components (BM25 sparse logic, point construction,
 cross-encoder sort order), retriever (time-window boundary arithmetic), and
-source dedup. Tests needing live Qdrant/OpenAI are marked
+source dedup. Tests needing live Qdrant/Gemini are marked
 `@pytest.mark.integration` and excluded from CI, which runs
 `pytest -m "not integration"`. See `tests/README.md`.
 
@@ -705,7 +702,7 @@ actual responses:
 **CI/CD approach:** GitHub Actions (`.github/workflows/ci.yml`), two jobs —
 backend unit tests (`pytest -m "not integration"`, with the cross-encoder
 weights cached) and frontend lint + build. Integration tests requiring live
-Qdrant/OpenAI stay local-only. Deployment itself is still manual
+Qdrant/Gemini stay local-only. Deployment itself is still manual
 (`git pull && docker compose -f docker-compose.prod.yml up -d --build`) —
 no deploy-on-merge.
 
@@ -740,8 +737,8 @@ A running table of every significant decision:
 | Decision | Chosen | Alternatives Considered | Why |
 |---|---|---|---|
 | Vector store | Qdrant | pgvector, ChromaDB, FAISS | Native metadata filtering for time-weighting |
-| Embedding | text-embedding-3-small (API) | all-MiniLM-L6-v2 (local) | Higher quality, small cost acceptable |
-| LLM | gpt-4o-mini | gpt-4o, Gemini | Cost-effective, sufficient for synthesis |
+| Embedding | gemini-embedding-2 (API), 768 dims | OpenAI (previous), local model, Cohere | Free tier; nothing extra to run on the server |
+| LLM | gemini-3.5-flash-lite, fallback 3.1 Flash-Lite | gemini-3.8-flash, gpt-4o-mini (previous), Groq, Cohere | Free tier with a larger allowance than 3.8 Flash |
 | Chunking | Recursive, 500 tokens | Fixed-size, semantic | Respects text structure, predictable size |
 | Message broker | RabbitMQ | Redis Streams, Kafka | Reliable delivery, DLQ support, right-sized |
 | Frontend | React | Vanilla HTML+HTMX, Streamlit | Polished UX for portfolio demo |
@@ -766,7 +763,7 @@ Done since this list was written: hybrid retrieval (2026-07-13), CI
 - Log aggregation (ELK or CloudWatch) — currently plain files with no rotation
 - Automated eval in CI/CD pipeline
 - LLM-as-judge for continuous quality monitoring
-- Cost alerting and budget caps on OpenAI — the largest remaining gap now
+- Cost alerting and budget caps on the model provider — the largest remaining gap now
   that the API is public and unauthenticated
 - User authentication
 - Deploy-on-merge rather than manual `git pull` on the server

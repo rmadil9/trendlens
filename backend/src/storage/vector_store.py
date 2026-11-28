@@ -8,10 +8,10 @@ from src.ingestion.embedder import DIMENSIONS
 
 logger = logging.getLogger(__name__)
 
-# Points at the dense+sparse hybrid collection created by
-# scripts/migrate_hybrid_schema.py — the old dense-only "trendlens"
-# collection is left in place until the migration is verified via eval.
-COLLECTION = os.getenv("QDRANT_COLLECTION", "trendlens_hybrid")
+# One collection per embedding model: vectors from different models can't be
+# compared. The older "trendlens" and "trendlens_hybrid" collections hold
+# OpenAI vectors and are left untouched.
+COLLECTION = os.getenv("QDRANT_COLLECTION", "trendlens_gemini")
 
 _client: QdrantClient | None = None
 
@@ -37,7 +37,7 @@ def ensure_collection(client: QdrantClient) -> None:
         collection_name=COLLECTION,
         vectors_config={
             "dense": VectorParams(
-                size=DIMENSIONS,      # must match embedding model output exactly (1536)
+                size=DIMENSIONS,      # must match embedding output exactly
                 distance=Distance.COSINE,  # angle-based similarity — right for semantic search
             ),
         },

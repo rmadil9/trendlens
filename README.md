@@ -22,14 +22,15 @@ is prioritized, not just similar content.
    News, MIT Technology Review, Wired) are polled on a schedule. Articles
    are fetched, cleaned, and deduplicated by URL into SQLite.
 2. **Processing** — Articles are split into overlapping, word-bounded
-   chunks and embedded with OpenAI's `text-embedding-3-small`.
+   chunks and embedded with Google's `gemini-embedding-2`.
 3. **Storage** — Dense embeddings and BM25 sparse vectors are stored in
    Qdrant; article metadata and ingestion state live in SQLite.
 4. **Retrieval** — A query is parsed for a time phrase ("this week" → last
    7 days), then run as a hybrid dense + BM25 search fused server-side
    (RRF) and reranked with a local cross-encoder for precision.
 5. **Generation** — The top reranked chunks are assembled into a prompt;
-   `gpt-4o-mini` synthesizes an answer with inline source citations.
+   `gemini-3.5-flash-lite` synthesizes an answer with inline source citations
+   (`gemini-3.1-flash-lite` takes over when its limit is reached).
 
 ## Repository Layout
 
@@ -50,13 +51,13 @@ is in [backend/Design.md](backend/Design.md).
 
 ## Quick Start
 
-**Prerequisites:** Docker, Python 3.11+, Node 18+, an OpenAI API key.
+**Prerequisites:** Docker, Python 3.11+, Node 18+, a Gemini API key.
 
 ```bash
 git clone https://github.com/rmadil9/trendlens.git
 cd trendlens
 cp backend/.env.example backend/.env
-# add your OPENAI_API_KEY to backend/.env
+# add your GEMINI_API_KEY to backend/.env
 
 # vector store
 docker compose up qdrant -d
@@ -64,7 +65,8 @@ docker compose up qdrant -d
 # backend
 cd backend
 pip install -r requirements.txt
-python scripts/seed_feeds.py       # initial ingestion
+python -m scripts.seed_feeds       # fetch articles
+python -m src.ingestion.pipeline   # embed them into Qdrant
 uvicorn src.api.main:app --reload
 
 # frontend (separate terminal)
@@ -91,7 +93,7 @@ VPS. Four containers, only nginx publishing ports:
 
 ```bash
 cp .env.example .env               # set DOMAIN and CERTBOT_EMAIL
-cp backend/.env.example backend/.env   # set OPENAI_API_KEY
+cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 docker compose -f docker-compose.prod.yml up -d --build
 
 # one-time certificate (--entrypoint certbot bypasses the renewal loop)
@@ -114,8 +116,8 @@ validation check — is in [backend/Design.md](backend/Design.md#9-deployment).
 |---|---|---|
 | Vector store | Qdrant (dense + BM25 sparse, RRF fusion) | Native metadata filtering plus hybrid search for named-entity precision |
 | Reranking | Cross-encoder (`ms-marco-MiniLM-L-6-v2`) | Cleans up hybrid candidates before generation |
-| Embedding | `text-embedding-3-small` (OpenAI) | Strong retrieval quality, isolated behind a swappable interface |
-| Generation | `gpt-4o-mini` (OpenAI) | Cost-effective, sufficient for grounded synthesis |
+| Embedding | `gemini-embedding-2` (Google, 768 dimensions) | Free tier, isolated behind a swappable interface |
+| Generation | `gemini-3.5-flash-lite`, fallback `gemini-3.1-flash-lite` | Free tier; the fallback has its own allowance |
 | Backend | FastAPI (Python) | Async, auto-docs, Python-native |
 | Frontend | React + Vite | Fast dev loop, interactive UI |
 | Metadata store | SQLite | Article dedup and ingestion tracking |

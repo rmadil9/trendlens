@@ -83,7 +83,7 @@ class TestChunker:
 @pytest.mark.integration
 class TestEmbedder:
 
-    def test_vector_dimension_is_1536(self):
+    def test_vector_dimension_matches_config(self):
         chunks = chunk_article(make_article(SHORT_TEXT))
         embedded = embed_chunks(chunks)
         assert len(embedded[0]["embedding"]) == DIMENSIONS

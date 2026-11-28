@@ -5,15 +5,17 @@
 
 # ── Rate limiting ─────────────────────────────────────────────────────────────
 # Two zones because the two kinds of traffic have completely different cost
-# profiles. Serving a cached JS bundle is microseconds; /query is an OpenAI
-# embedding call, a CPU-bound cross-encoder rerank, and a GPT-4o-mini
-# completion — roughly $0.0008 and several seconds of a worker.
+# profiles. Serving a cached JS bundle is microseconds; /query is an embedding
+# call, a CPU-bound cross-encoder rerank, and an LLM completion — quota from a
+# small free allowance and several seconds of a worker. The per-visitor limit is
+# a third of the answer model's reported 15 requests a minute, so one visitor
+# cannot take all of it.
 #
 # $binary_remote_addr over $remote_addr: 4 bytes per IPv4 entry instead of ~15,
 # so a 10m zone tracks ~160k addresses rather than ~44k.
 
 limit_req_zone $binary_remote_addr zone=static_limit:10m rate=30r/s;
-limit_req_zone $binary_remote_addr zone=query_limit:10m  rate=20r/m;
+limit_req_zone $binary_remote_addr zone=query_limit:10m  rate=5r/m;
 
 # 429 rather than nginx's default 503. 503 means "server is overloaded, this is
 # our fault"; 429 means "you exceeded a limit" — the accurate signal, and the
@@ -89,7 +91,7 @@ server {
     # router actually registers. Drop that slash and the backend sees
     # /api/query and returns 404 — a genuinely common way to lose an hour.
     location /api/ {
-        limit_req zone=query_limit burst=10 nodelay;
+        limit_req zone=query_limit burst=5 nodelay;
 
         proxy_pass http://backend:8000/;
 

@@ -7,6 +7,9 @@ this backfills into a new collection instead of touching the old one —
 blue-green style. The old collection is left untouched; drop it manually
 once eval confirms the new one works (see backend/Design.md Iteration log).
 
+Historical: already run, and not to be run again. It copies 1536-size OpenAI
+vectors, which don't fit the current collection.
+
 No OpenAI calls needed — existing dense vectors are reused as-is via
 Qdrant's scroll API (with_vectors=True); only the new BM25 sparse vector
 is computed here.
