@@ -706,6 +706,13 @@ Qdrant/Gemini stay local-only. Deployment itself is still manual
 (`git pull && docker compose -f docker-compose.prod.yml up -d --build`) —
 no deploy-on-merge.
 
+**Behind an existing proxy** (`docker-compose.vps.yml`, steps in
+`deploy/VPS.md`): for a server where another app's Caddy owns ports 80/443.
+nginx publishes nothing, serves plain HTTP on a shared network that only it
+and the proxy join, and takes the visitor's address from `X-Forwarded-For`,
+trusted from that network only — otherwise every visitor would share one rate
+limit. The routes and limits are snippets shared with the TLS setup.
+
 **Scheduling in production:** host crontab as the `adil` user, hourly ingest
 at `:00` and embed at `:05`, via `deploy/cron/`. The scripts `docker compose
 exec -T` into the running backend; `-T` matters because cron has no TTY and

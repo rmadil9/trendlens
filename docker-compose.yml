@@ -6,6 +6,10 @@ services:
       - "6334:6334" # gRPC — not used yet, exposed for completeness
     volumes:
       - qdrant_data:/qdrant/storage # persist vectors across restarts
+    ulimits: # the default 1024 open files runs out after a few collections
+      nofile:
+        soft: 65535
+        hard: 65535
 
 volumes:
   qdrant_data:

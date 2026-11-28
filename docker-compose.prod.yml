@@ -79,6 +79,12 @@ services:
       # fill the log with connection errors. Turn it off rather than let it
       # retry forever.
       QDRANT__TELEMETRY_DISABLED: "true"
+    # Qdrant keeps many files open per collection; the usual default of 1024
+    # runs out ("Too many open files") after a few collections.
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     volumes:
       - qdrant_data:/qdrant/storage
     networks:

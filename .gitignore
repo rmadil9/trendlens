@@ -11,6 +11,9 @@ venv/
 dist/
 .pytest_cache/
 
+# Cron logs written on the server
+logs/
+
 # Data (don't commit local DB or vector snapshots)
 backend/data/
 *.db

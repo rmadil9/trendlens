@@ -1,0 +1,9 @@
+# TrendLens crontab for docker-compose.vps.yml, repo at /opt/trendlens.
+# `crontab <file>` REPLACES the user's whole crontab: check `crontab -l` first.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+SHELL=/bin/bash
+TRENDLENS_COMPOSE_FILE=docker-compose.vps.yml
+
+# Ingest at the top of the hour, embed five minutes later.
+0 * * * * /opt/trendlens/deploy/cron/ingest.sh
+5 * * * * /opt/trendlens/deploy/cron/embed.sh

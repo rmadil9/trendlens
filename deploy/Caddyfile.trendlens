@@ -1,0 +1,5 @@
+# Append to the existing proxy's Caddyfile. Caddy gets the HTTPS certificate
+# itself, so the domain must already point at this server.
+trendlens.adil9.tech {
+	reverse_proxy trendlens-web:80
+}

@@ -32,12 +32,9 @@ RUN npm run build
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Stage 2 — nginx
+# Stage 2 — shared web server: the built files and the config snippets
 # ──────────────────────────────────────────────────────────────────────────────
-FROM nginx:1.27-alpine
-
-# openssl is needed only by the placeholder-certificate entrypoint below.
-RUN apk add --no-cache openssl
+FROM nginx:1.27-alpine AS web
 
 # The stock config defines its own `listen 80; server_name localhost;` server.
 # Left in place it loads alongside ours and, being first alphabetically in
@@ -49,15 +46,38 @@ RUN rm /etc/nginx/conf.d/default.conf
 # runtime image carries only the compiled output.
 COPY --from=build /app/dist /usr/share/nginx/html
 
-# The official image runs envsubst over /etc/nginx/templates/*.template at
-# startup and writes the result into /etc/nginx/conf.d/ — that's how ${DOMAIN}
-# reaches the config without baking the hostname into the image.
-COPY nginx/templates/ /etc/nginx/templates/
-
 # Not under templates/ — anything there is envsubst'd into conf.d/ and loaded
 # as a standalone config, and a bare list of add_header directives outside a
 # server block is a syntax error.
 COPY nginx/snippets/ /etc/nginx/snippets/
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Target "behind-proxy" — plain HTTP, for docker-compose.vps.yml
+#
+# Another proxy handles HTTPS, so no certificate scripts and no openssl.
+# ──────────────────────────────────────────────────────────────────────────────
+FROM web AS behind-proxy
+
+COPY nginx/templates-proxy/ /etc/nginx/templates/
+
+EXPOSE 80
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Target "tls" — nginx handles HTTPS itself, for docker-compose.prod.yml
+#
+# Keep it last: a build that names no target gets this one.
+# ──────────────────────────────────────────────────────────────────────────────
+FROM web AS tls
+
+# openssl is needed only by the placeholder-certificate entrypoint below.
+RUN apk add --no-cache openssl
+
+# The official image runs envsubst over /etc/nginx/templates/*.template at
+# startup and writes the result into /etc/nginx/conf.d/ — that's how ${DOMAIN}
+# reaches the config without baking the hostname into the image.
+COPY nginx/templates/ /etc/nginx/templates/
 
 # Scripts in /docker-entrypoint.d/ run before nginx starts, in filename order.
 COPY nginx/docker-entrypoint.d/ /docker-entrypoint.d/
