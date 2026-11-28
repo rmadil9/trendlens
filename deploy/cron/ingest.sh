@@ -11,7 +11,8 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-COMPOSE_FILE="$REPO_DIR/docker-compose.prod.yml"
+# The VPS crontab sets TRENDLENS_COMPOSE_FILE=docker-compose.vps.yml
+COMPOSE_FILE="$REPO_DIR/${TRENDLENS_COMPOSE_FILE:-docker-compose.prod.yml}"
 LOG_DIR="$REPO_DIR/logs"
 
 mkdir -p "$LOG_DIR"

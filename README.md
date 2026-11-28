@@ -42,6 +42,7 @@ deploy/     Production cron scripts and crontab
 docs/       Learning journal and design notes
 docker-compose.yml        Local dev — Qdrant only
 docker-compose.prod.yml   Production — nginx, backend, qdrant, certbot
+docker-compose.vps.yml    Production behind an existing proxy — see deploy/VPS.md
 ```
 
 Each side has its own README with setup details:
@@ -104,6 +105,10 @@ docker compose -f docker-compose.prod.yml restart nginx
 
 crontab deploy/crontab.example     # hourly ingest :00, embed :05
 ```
+
+On a server where another reverse proxy already owns ports 80 and 443, use
+`docker-compose.vps.yml` instead: no published ports and no certbot. Steps are
+in [deploy/VPS.md](deploy/VPS.md).
 
 The frontend is served from the same origin as the API, so there's no CORS
 to configure and no `BASE_URL` env var. Design rationale — including the

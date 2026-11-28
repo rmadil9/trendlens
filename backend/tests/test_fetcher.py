@@ -9,6 +9,8 @@ import sys
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+import feedparser
+
 sys.path.insert(0, ".")
 
 from src.ingestion.fetcher import _parse_date, _extract_inline_text, _process_entry
@@ -16,17 +18,28 @@ from src.ingestion.fetcher import _parse_date, _extract_inline_text, _process_en
 
 # ── _parse_date ───────────────────────────────────────────────────────────────
 
+def _entry_from_feed(date_xml: str):
+    """Run a one-item feed through feedparser, so tests see what production sees."""
+    xml = (
+        '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+        f"<title>t</title>{date_xml}</entry></feed>"
+    )
+    return feedparser.parse(xml).entries[0]
+
+
 class TestParseDate:
 
     def test_rfc2822_date_parsed_correctly(self):
-        entry = {"published": "Thu, 27 Jun 2024 00:00:00 +0000"}
-        result = _parse_date(entry)
-        assert result == "2024-06-27T00:00:00Z"
+        entry = _entry_from_feed("<published>Thu, 27 Jun 2024 00:00:00 +0000</published>")
+        assert _parse_date(entry) == "2024-06-27T00:00:00Z"
+
+    def test_iso8601_date_is_converted_to_utc(self):
+        entry = _entry_from_feed("<published>2024-06-27T11:04:47-05:00</published>")
+        assert _parse_date(entry) == "2024-06-27T16:04:47Z"
 
     def test_uses_updated_field_as_fallback(self):
-        entry = {"updated": "Thu, 27 Jun 2024 12:30:00 +0000"}
-        result = _parse_date(entry)
-        assert result == "2024-06-27T12:30:00Z"
+        entry = _entry_from_feed("<updated>2024-06-27T12:30:00Z</updated>")
+        assert _parse_date(entry) == "2024-06-27T12:30:00Z"
 
     def test_missing_date_falls_back_to_now(self):
         entry = {}  # no published or updated
@@ -36,7 +49,7 @@ class TestParseDate:
         assert result.startswith(today)
 
     def test_malformed_date_falls_back_to_now(self):
-        entry = {"published": "not-a-real-date"}
+        entry = _entry_from_feed("<published>not-a-real-date</published>")
         result = _parse_date(entry)
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         assert result.startswith(today)

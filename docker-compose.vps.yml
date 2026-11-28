@@ -1,0 +1,55 @@
+# TrendLens on a server where another reverse proxy owns ports 80 and 443.
+# Setup steps: deploy/VPS.md
+#
+#   docker compose -f docker-compose.vps.yml up -d --build
+#
+# Differences from docker-compose.prod.yml: no published ports, no certbot, and
+# nginx joins a shared network where the existing proxy can reach it.
+
+services:
+
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+      target: behind-proxy
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      # Only visitors' addresses reported from this network are believed. Must
+      # match the subnet the proxy network was created with.
+      TRUSTED_PROXY_CIDR: ${PROXY_SUBNET:-172.30.0.0/24}
+      NGINX_ENVSUBST_FILTER: "^(DOMAIN|TRUSTED_PROXY_CIDR)$$"
+    networks:
+      edge:                         # reaches the backend
+      proxy:
+        aliases:
+          - trendlens-web           # the name the proxy forwards to
+    depends_on:
+      - backend
+
+  # Same definitions as production, so there is one place to change them.
+  backend:
+    extends:
+      file: docker-compose.prod.yml
+      service: backend
+
+  qdrant:
+    extends:
+      file: docker-compose.prod.yml
+      service: qdrant
+
+networks:
+  edge:
+  internal:
+    internal: true                  # no route out to the internet
+  # Created by hand and owned by neither stack, so restarting or removing this
+  # one can never stop the other app's proxy from starting. Only nginx joins it:
+  # the backend and Qdrant stay unreachable from the other app.
+  proxy:
+    external: true
+    name: trendlens_proxy
+
+volumes:
+  qdrant_data:
+  backend_data:
