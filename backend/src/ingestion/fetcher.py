@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime  # parses RFC-2822 dates from RSS
 
 import feedparser
 import httpx
@@ -90,12 +89,12 @@ def _fetch_and_clean(url: str) -> str:
 
 def _parse_date(entry) -> str:
     """Return ISO-8601 UTC string. Falls back to now() if feed date is missing/broken."""
-    for field in ("published", "updated"):
-        raw = entry.get(field)
-        if raw:
-            try:
-                dt = parsedate_to_datetime(raw)
-                return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            except Exception:
-                pass
+    # The *_parsed fields are feedparser's own reading of the date, already in
+    # UTC. It understands both formats our feeds use: RFC 822 (RSS) and
+    # ISO 8601 (Atom, e.g. The Verge).
+    for field in ("published_parsed", "updated_parsed"):
+        parsed = entry.get(field)
+        if parsed:
+            return datetime(*parsed[:6], tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    logger.warning("No readable date for %s, using fetch time", entry.get("link"))
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
