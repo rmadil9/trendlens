@@ -232,6 +232,14 @@ a local cross-encoder (`ms-marco-MiniLM-L-6-v2`) and cuts to
 candidate pool is before reranking — deliberately wider than K so the
 reranker has real material to choose between.
 
+The reranker reads at most `RERANK_MAX_TOKENS=256` tokens of each question +
+chunk pair, so a long chunk is scored on its opening only (the answer model
+still receives the whole chunk). Chosen 2026-12-02 for speed: on the 4-vCPU
+server, re-ranking 20 chunks took about 3.1 s at 512 tokens and 1.4 s at 256.
+Over 8 questions, 256 kept 31 of the 40 chunks that 512 put in the top 5, and
+the first-ranked chunk stayed in the top 5 every time. That measures agreement
+with the old setting, not relevance.
+
 *(This section described dense-only retrieval until 2026-08-17. Hybrid
 search shipped 2026-07-13 — commit `f3f05ad`, see the Iteration log in
 section 6 — and this section was not updated at the time. Noting the drift
@@ -298,7 +306,7 @@ no notion of *partial* relevance, causing a dual-mode "partial answer +
 refusal" bug — fixed, see Iteration log.
 
 **Configuration parameters:** `RETRIEVAL_K=5`, `RETRIEVAL_CANDIDATES=20`,
-`RERANK_MODEL`, `TEMPERATURE=0.2`, `MAX_TOKENS=4096` (it also covers the model's hidden reasoning) — all
+`RERANK_MODEL`, `RERANK_MAX_TOKENS=256`, `TEMPERATURE=0.2`, `MAX_TOKENS=4096` (it also covers the model's hidden reasoning) — all
 environment-overridable except temperature/max_tokens, which are hardcoded
 constants in `generator.py` rather than env vars (inconsistent with the
 others, minor). `MAX_QUESTION_LENGTH=1000` caps question length in

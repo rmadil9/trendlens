@@ -12,7 +12,7 @@ load_dotenv(dotenv_path=".env")
 
 from src.ingestion.sparse_embedder import embed_text_sparse, embed_chunks_sparse
 from src.storage.chunk_store import _to_point
-from src.retrieval.reranker import rerank
+from src.retrieval.reranker import rerank, _get_model
 
 
 # ── sparse embedder tests ───────────────────────────────────────────────────
@@ -83,3 +83,13 @@ class TestReranker:
 
     def test_empty_chunks_returns_empty(self):
         assert rerank("any question", [], top_k=5) == []
+
+    def test_model_scores_at_most_256_tokens(self):
+        # Reading less of each chunk is what keeps answers fast on a small server.
+        assert _get_model().max_seq_length == 256
+
+    def test_chunk_text_is_not_shortened(self):
+        # The limit is for scoring only: the answer model still needs the whole chunk.
+        long_text = "Anthropic released a new model. " * 200
+        result = rerank("What did Anthropic release?", [{"text": long_text}], top_k=1)
+        assert result[0]["text"] == long_text
