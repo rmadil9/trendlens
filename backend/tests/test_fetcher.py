@@ -13,7 +13,8 @@ import feedparser
 
 sys.path.insert(0, ".")
 
-from src.ingestion.fetcher import _parse_date, _extract_inline_text, _process_entry
+from src.ingestion.feeds import Feed
+from src.ingestion.fetcher import _extract_inline_text, _parse_date, _process_entry, poll_feed
 
 
 # ── _parse_date ───────────────────────────────────────────────────────────────
@@ -134,3 +135,18 @@ class TestProcessEntry:
         assert article is not None
         assert fetched_body in article.raw_text
         mock_fetch.assert_called_once_with("https://example.com/stub-inline")
+
+
+# ── poll_feed ─────────────────────────────────────────────────────────────────
+
+@patch("src.ingestion.fetcher._fetch_and_clean", return_value="word " * 300)
+def test_known_articles_are_not_downloaded_again(mock_fetch):
+    rss = """<rss version="2.0"><channel>
+        <item><title>Old</title><link>https://example.com/old</link></item>
+        <item><title>New</title><link>https://example.com/new</link></item>
+    </channel></rss>"""
+
+    articles = poll_feed(Feed("TestFeed", rss), is_known=lambda url: url.endswith("/old"))
+
+    assert [a.url for a in articles] == ["https://example.com/new"]
+    mock_fetch.assert_called_once_with("https://example.com/new")

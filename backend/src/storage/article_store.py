@@ -41,6 +41,12 @@ def article_exists(conn: sqlite3.Connection, url: str) -> bool:
     return row is not None
 
 
+def last_article_id_by_source(conn: sqlite3.Connection) -> dict[str, int]:
+    """Newest row id per source — a higher id means the source was stored more recently."""
+    rows = conn.execute("SELECT source, MAX(id) AS last_id FROM articles GROUP BY source")
+    return {row["source"]: row["last_id"] for row in rows}
+
+
 def get_articles_since(conn: sqlite3.Connection, since: datetime) -> list[sqlite3.Row]:
     """Fetch articles published after `since`. Used by the retrieval layer."""
     return conn.execute(

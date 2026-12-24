@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import feedparser
@@ -15,8 +16,15 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; TrendLens/1.0)"}
 FETCH_TIMEOUT = 15  # seconds per article request
 
 
-def poll_feed(feed: Feed, max_articles: int = 20) -> list[Article]:
-    """Parse one RSS feed and return cleaned Article objects ready for storage."""
+def poll_feed(
+    feed: Feed,
+    max_articles: int = 20,
+    is_known: Callable[[str], bool] = lambda url: False,
+) -> list[Article]:
+    """Parse one RSS feed and return cleaned Article objects ready for storage.
+
+    Entries whose URL `is_known` are skipped before their page is downloaded.
+    """
     parsed = feedparser.parse(feed.url)
 
     if parsed.bozo:
@@ -29,11 +37,13 @@ def poll_feed(feed: Feed, max_articles: int = 20) -> list[Article]:
         if first:
             logger.debug("Sample entry from %s:\n%s", feed.name, dict(entry))
             first = False
+        if is_known(entry.get("link", "").strip()):
+            continue
         article = _process_entry(entry, feed.name)
         if article:
             articles.append(article)
 
-    logger.info("Feed %s: %d/%d articles fetched", feed.name, len(articles), len(parsed.entries[:max_articles]))
+    logger.info("Feed %s: %d new of %d entries", feed.name, len(articles), len(parsed.entries[:max_articles]))
     return articles
 
 
