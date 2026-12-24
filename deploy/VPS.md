@@ -25,7 +25,7 @@ cd /opt/trendlens
 echo "DOMAIN=trendlens.adil9.tech" > .env
 cp backend/.env.example backend/.env
 chmod 600 backend/.env
-nano backend/.env        # set GEMINI_API_KEY
+nano backend/.env        # GEMINI_API_KEY, ANTHROPIC_API_KEY; optional: GUARDRAIL_* and AWS_*
 ```
 
 ## 2. Network and containers

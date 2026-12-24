@@ -127,7 +127,7 @@ VPS. Only nginx publishes ports:
 
 ```bash
 cp .env.example .env               # set DOMAIN and CERTBOT_EMAIL
-cp backend/.env.example backend/.env   # set GEMINI_API_KEY and ANTHROPIC_API_KEY
+cp backend/.env.example backend/.env   # set GEMINI_API_KEY and ANTHROPIC_API_KEY; the AWS part is optional
 docker compose -f docker-compose.prod.yml up -d --build
 
 # one-time certificate (--entrypoint certbot bypasses the renewal loop)

@@ -1,6 +1,6 @@
 # Loop State — TrendLens
 
-Last run: 2026-12-24 (manual, with the Claude and MCP work)
+Last run: 2026-12-24 (manual, with the Claude, MCP and article check work)
 
 ## High Priority (loop is acting or waiting on human)
 
@@ -27,11 +27,15 @@ Last run: 2026-12-24 (manual, with the Claude and MCP work)
   writes a sheet with 10 verdicts.
 - **Search precision is not measured** in the new evals, only whether the right
   article was found.
-- **No deploy-on-merge.** Deployment is `git pull && docker compose -f
-  docker-compose.prod.yml up -d --build` by hand on the VPS.
+- **The article check misses subtle orders.** It caught 1 of 5 written by hand,
+  and does not cover the MCP server.
+- **No deploy-on-merge.** Deployment is by hand on the VPS, with
+  `docker-compose.vps.yml`. Steps are in `deploy/VPS.md`.
 
 ## Resolved since last run
 
+- ~~Articles could give the AI orders, with only the prompt against it~~: Bedrock
+  Guardrails now scans them first. It reduces the risk, it does not remove it.
 - ~~No cost cap on the public API~~: Claude has a daily budget
   (`CLAUDE_DAILY_BUDGET_USD`), then Gemini's free tier answers.
 - ~~Stale eval scoresheet~~: replaced by automated evals, `backend/eval/BENCHMARK.md`.
