@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, ".")
 
-from src.ingestion.cleaner import html_to_text, is_too_short
+from src.ingestion.cleaner import MAX_ARTICLE_CHARS, html_to_text, is_too_long, is_too_short
 
 
 class TestHtmlToText:
@@ -74,3 +74,8 @@ class TestIsTooShort:
 
     def test_whitespace_only_is_too_short(self):
         assert is_too_short("   \n\n\t  ") is True
+
+
+def test_only_articles_over_the_limit_are_too_long():
+    assert not is_too_long("x" * MAX_ARTICLE_CHARS)
+    assert is_too_long("x" * (MAX_ARTICLE_CHARS + 1))

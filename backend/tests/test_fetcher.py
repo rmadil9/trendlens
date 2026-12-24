@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 import feedparser
+import pytest
 
 sys.path.insert(0, ".")
 
@@ -150,3 +151,15 @@ def test_known_articles_are_not_downloaded_again(mock_fetch):
 
     assert [a.url for a in articles] == ["https://example.com/new"]
     mock_fetch.assert_called_once_with("https://example.com/new")
+
+
+@pytest.mark.parametrize("inline", [True, False])
+def test_giant_articles_are_not_ingested(inline):
+    """Whether the text comes from the feed itself or from the article page."""
+    giant = "word " * 20_000
+    entry = {"link": "https://example.com/giant", "title": "Giant"}
+    if inline:
+        entry["summary"] = giant
+
+    with patch("src.ingestion.fetcher._fetch_and_clean", return_value=giant):
+        assert _process_entry(entry, "TestFeed") is None

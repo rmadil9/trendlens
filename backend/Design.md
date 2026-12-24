@@ -116,7 +116,7 @@ more in the same window → citations become `[1]`, `[2]` → JSON
 | Failure | Handling |
 |---|---|
 | RSS feed down or malformed | Logged (`feedparser`'s `bozo` flag), that feed is skipped, other feeds continue |
-| Article fetch fails, or text is too short (paywall/stub) | Article silently dropped, never inserted |
+| Article fetch fails, or text is too short (paywall/stub) or over 60,000 characters | Article silently dropped, never inserted |
 | Duplicate URL | Silently skipped via SQLite UNIQUE constraint — `insert_article()` returns `False` |
 | Chunk/embed fails for one article | Caught in `pipeline.py`; that article stays `is_embedded=0` and is retried on the next cron run, rest of the batch is unaffected |
 | Chat completion transient failure (timeout, connection, 5xx) | `tenacity` retry, 3 attempts, exponential backoff, in `generator.py` |
@@ -170,7 +170,11 @@ cleaning the linked page for that feed.
 3. If no usable inline text, fetch the article URL directly and clean the
    HTML (`cleaner.html_to_text` strips nav/header/footer/script/style tags)
 4. Reject anything under 200 characters after cleaning — catches
-   paywalled stubs and empty pages (`cleaner.is_too_short`)
+   paywalled stubs and empty pages (`cleaner.is_too_short`). Reject anything
+   over 60,000 characters too (`cleaner.is_too_long`): the free tier embeds
+   30,000 tokens a minute, so a giant page can never pass and blocks every
+   article behind it. This drops about 1% of articles, mostly long documents
+   and shopping lists
 5. Insert into SQLite; the `url` UNIQUE constraint does dedup for free —
    `insert_article()` just catches the `IntegrityError` and reports "skip"
 6. New rows land with `is_embedded=0`, making them visible to the separate
