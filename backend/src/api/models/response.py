@@ -11,3 +11,4 @@ class Source(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     sources: list[Source]
+    model: str | None  # which model wrote the answer; None if no article was found

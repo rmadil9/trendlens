@@ -13,6 +13,7 @@ Install once: `pip install -r requirements-dev.txt`
 ## Unit Tests
 
 - `test_article_store.py`: Tests SQLite schema, duplication checks, and embedding queues using an in-memory database.
+- `test_claude_answers.py`: Tests Claude's search loop, citation numbers, the daily budget and the switch to Gemini, with the API faked.
 - `test_cleaner.py`: Verifies HTML tag stripping and short-article rejection logic.
 - `test_fetcher.py`: Tests RSS date parsing and entry extraction with mocked HTTP calls.
 - `test_ingestion_storage.py`: Tests chunker boundaries, dense embedder payload construction, and Qdrant operations.

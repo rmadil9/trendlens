@@ -49,7 +49,7 @@ def run() -> Path:
         print(f"[{q['id']:2d}] {q['category']}: {q['question']}")
 
         chunks = retrieve(q["question"], qdrant)
-        answer = generate_answer(q["question"], chunks)
+        _, answer = generate_answer(q["question"], chunks)
         sources = dedupe_sources(chunks)
 
         lines.append(f"## {q['id']}. [{q['category']}] {q['question']}\n")
