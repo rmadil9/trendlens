@@ -94,10 +94,17 @@ def test_two_passages_of_one_article_are_one_source(claude):
 
 @pytest.mark.parametrize("text", ["- Fact. (1-1)", "- One fact.\n- Another fact."])
 def test_facts_without_a_real_source_are_not_shown(claude, text):
-    claude.replies = [_reply(_text(text))]
+    claude.replies = [_reply(_text(text)), _reply(_text(text))]
 
     with pytest.raises(ClaudeAnswerError):
         _ask()
+
+
+def test_claude_gets_a_second_try_when_citations_are_missing(claude):
+    claude.replies = [_reply(_text("- Fact. (1-1)")), _reply(_text("- Fact.", 0))]
+
+    assert _ask().text == "- Fact.[1]"
+    assert claude.requests[0]["messages"] == claude.requests[1]["messages"]
 
 
 def test_a_one_line_refusal_needs_no_source(claude):

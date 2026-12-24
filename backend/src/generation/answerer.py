@@ -51,7 +51,7 @@ def answer_question(question: str, qdrant: QdrantClient, time_window: str) -> An
         # Ours to fix (wrong key, no credit, bad request, database), so log it loudly.
         logger.exception("Claude call failed, using Gemini")
 
-    return _answer_with_gemini(question, chunks)
+    return answer_with_gemini(question, chunks)
 
 
 def _claude_is_available() -> bool:
@@ -64,7 +64,7 @@ def _claude_is_available() -> bool:
     return True
 
 
-def _answer_with_gemini(question: str, chunks: list[dict]) -> Answer:
+def answer_with_gemini(question: str, chunks: list[dict]) -> Answer:
     model, text = generate_answer(question, chunks)
     # No sources when nothing relevant was found: the articles were retrieved but
     # judged irrelevant, so listing them would mislead.
