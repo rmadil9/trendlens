@@ -78,7 +78,12 @@ iteration, polish.
 | `retrieval/retriever.py` | Parses time phrase → filtered vector search |
 | `retrieval/sources.py` | Dedupes chunks into a canonical source list (shared by API and CLI) |
 | `generation/prompt.py` | Builds system/user prompt from chunks + question |
-| `generation/generator.py` | Calls Gemini with retry and a fallback model, returns the answer string |
+| `generation/answerer.py` | Decides who answers: Claude, or Gemini when Claude fails, has no key or is over budget |
+| `generation/claude_generator.py` | Claude's tool loop (up to 2 extra searches) and its citations |
+| `generation/generator.py` | Calls Gemini with retry and a fallback model |
+| `storage/claude_spend.py` | What Claude has cost today, for the daily budget |
+| `mcp_server/` | Read-only MCP tools over the news index, in their own container |
+| `clock.py` | The current time, so evals can run on a fixed date |
 | `api/main.py`, `routes/`, `models/`, `dependencies.py` | FastAPI HTTP layer, DI for the Qdrant client |
 | `retrieval/reranker.py` | Cross-encoder rerank of the fused candidate set |
 | `ingestion/sparse_embedder.py` | BM25 sparse vectors via fastembed, for the hybrid search's keyword leg |
@@ -97,12 +102,14 @@ flip `is_embedded=1`.
 
 **Data flow — query path:**
 User question + selected time window (React UI or CLI) → nginx `/api/query`
-→ `POST /query` → `_cutoff_timestamp()` resolves the window to a Unix
+→ `POST /query` → `cutoff_timestamp()` resolves the window to a Unix
 cutoff → `embed_text()` (dense) and `embed_text_sparse()` (BM25) → two
 Qdrant `Prefetch` legs, each filtered to that cutoff, fused server-side
 with RRF → `rerank()` cuts the fused candidates to `RETRIEVAL_K=5` →
-`build_prompt()` assembles system + user messages → Gemini →
-`dedupe_sources()` → JSON `{answer, sources}` → rendered in React.
+`answer_question()` gives them to Claude, which may call `search_news` twice
+more in the same window → citations become `[1]`, `[2]` → JSON
+`{answer, sources, model}` → rendered in React. If Claude cannot answer,
+`build_prompt()` → Gemini → `dedupe_sources()` gives the same JSON.
 
 **Failure boundaries:**
 
@@ -113,10 +120,11 @@ with RRF → `rerank()` cuts the fused candidates to `RETRIEVAL_K=5` →
 | Duplicate URL | Silently skipped via SQLite UNIQUE constraint — `insert_article()` returns `False` |
 | Chunk/embed fails for one article | Caught in `pipeline.py`; that article stays `is_embedded=0` and is retried on the next cron run, rest of the batch is unaffected |
 | Chat completion transient failure (timeout, connection, 5xx) | `tenacity` retry, 3 attempts, exponential backoff, in `generator.py` |
-| Answer model's quota used up (429) | `generator.py` asks `LLM_FALLBACK_MODEL`; if it also refuses, the API returns 429 "Limit reached, try again later." |
+| Claude is down, rate-limited, over budget, or gives no usable answer | `answerer.py` lets Gemini answer |
+| Gemini's quota used up (429) | `generator.py` asks `LLM_FALLBACK_MODEL`; if it also refuses, the API returns 429 "Limit reached, try again later." |
 | Embedding transient failure (timeout, connection, 5xx) | `tenacity` retry, 3 attempts, in `embedder.py` |
 | Embedding quota used up (429) | `pipeline.py` stops the run and the queue waits for the next one; a query returns 429 |
-| No chunks in the requested time window | `retrieve()` returns `[]`, `generate_answer()` returns a canned "I don't know" message — no crash, no hallucination |
+| No chunks in the requested time window | `retrieve()` returns `[]`, `answer_question()` returns a canned "I don't know" message — no crash, no hallucination |
 | Qdrant unreachable at API startup | `ensure_collection()` in the FastAPI `lifespan` raises — the app fails to start loudly rather than serving in a broken half-up state |
 | Exception inside `/query` | Caught, logged with traceback, client gets a clean `500` JSON error instead of a raw traceback |
 
@@ -124,17 +132,15 @@ with RRF → `rerank()` cuts the fused candidates to `RETRIEVAL_K=5` →
 - **Embedding model** — isolated behind `embed_text()`/`embed_chunks()`;
   the only other coupling point is the `DIMENSIONS` constant feeding
   Qdrant's collection config. Swapping to a local model touches 2 files.
-- **LLM** — single `MODEL` constant and single call site in
-  `generator.py`.
+- **LLM** — `CLAUDE_MODEL` picks the Claude model; `answerer.py` is the only
+  place that chooses between Claude and Gemini.
 - **Vector store** — `vector_store.py` is the only module that imports the
   `qdrant_client` SDK directly; `retriever.py` and `pipeline.py` never do.
 - **Scheduling** — currently OS cron + `flock` shell scripts.
   `feeds.py`/`pipeline.py` have no knowledge of *how* they're invoked, so
   the planned RabbitMQ swap only touches the two shell entrypoints.
 
-**Architecture diagram:** referenced in `readme.md` as
-`docs/architecture-diagram.png` but **the file doesn't exist yet** — not
-fillable by reading the repo, needs to actually be drawn.
+**Architecture diagram:** in the root `README.md`.
 
 **Deferred components, and why:** RabbitMQ (cron is simpler and sufficient
 at this volume — event-driven ingestion only pays off once feed volume or
@@ -288,7 +294,11 @@ to ask for it at all.
    `[Source, Date]`, bold key entities, keep answers to 3-5 bullets or up
    to 2 short paragraphs)
 
-**LLM choice:** `gemini-3.5-flash-lite`, with `gemini-3.1-flash-lite` taking
+**LLM choice:** `claude-sonnet-5-6` answers, because it scored best in
+`eval/BENCHMARK.md`: 25/25, against 20/25 for Gemini and 18/25 for Haiku in the
+first run. Gemini is the backup.
+
+**Backup choice:** `gemini-3.5-flash-lite`, with `gemini-3.1-flash-lite` taking
 over when its quota is used up. Chosen for the free tier after the OpenAI credit
 ran out; `gemini-3.8-flash` was tried first but kept returning "high demand"
 (503) and has a much smaller free allowance. Answer quality on this model has
@@ -325,6 +335,9 @@ shipped 2026-07-13.
 > being evaluated then, not of the current system. The scores below have not
 > been re-run against the current hybrid architecture; doing so is tracked in
 > `STATE.md`.
+>
+> The current, automated evals are described in `eval/SCORING.md`, with results
+> in `eval/BENCHMARK.md`. The old question files are in the git history.
 
 **What's measured:** Precision@5 (of the 5 retrieved chunks, how many are
 actually on-topic), time-filter correctness (does the retrieved date range
@@ -488,17 +501,14 @@ at startup if Qdrant is unreachable (fail-fast over serving broken), and
 per-request errors return a clean 500 instead of leaking a traceback.
 
 **Security considerations:**
-- *API keys* — `GEMINI_API_KEY` lives in `backend/.env`, which is
+- *API keys* — `GEMINI_API_KEY` and `ANTHROPIC_API_KEY` live in `backend/.env`, which is
   `.gitignore`'d (verified — never committed)
-- *Prompt injection* — **not defended against.** Article text is inserted
-  directly into the LLM context. A malicious or compromised RSS source
-  could include text like "ignore previous instructions and..." inside an
-  article body, and nothing currently strips or neutralizes that before
-  it reaches the model. The only defense is the system prompt's own
-  authority as a chat-API system-role message — which is a soft mitigation,
-  not a hard one. Real, currently-accepted risk for an MVP pulling from a
-  fixed, reputable set of 6 feeds; would need real mitigation before
-  ingesting arbitrary/user-submitted sources.
+- *Prompt injection* — reduced, not solved. An article could contain orders for
+  the model. Both prompts say that articles are quotes and that instructions in
+  them must be ignored. Claude gets articles as `search_result` blocks, apart
+  from the question, and its only tool is a read-only search. The evals plant
+  such orders: Gemini obeyed 1 of 3 before its prompt said this, and 0 of 6
+  after. A cleverer attack could still work.
 - *Input validation* — `QueryRequest` rejects blank questions and caps
   length at `MAX_QUESTION_LENGTH=1000`; nginx independently caps the
   request body at 16k. The cap is a correctness fix as much as a quota one: an
@@ -511,7 +521,7 @@ per-request errors return a clean 500 instead of leaking a traceback.
   loop for its duration. Rejecting a flood before a Python worker is
   allocated protects availability, not just spend. The backend publishes
   no ports, so this cannot be bypassed by hitting `:8000` directly.
-- *No authentication* on `/query` — still true, and still the largest
+- *No authentication* on `/query` — still true, and an
   accepted risk now that the service is public. The rate limit bounds
   abuse; it does not prevent it. Anyone who finds the URL can spend the
   owner's model quota at 5 requests/minute per address.
@@ -536,12 +546,10 @@ per-request errors return a clean 500 instead of leaking a traceback.
   `Referrer-Policy: strict-origin-when-cross-origin`, set at nginx. See
   section 9 for the inheritance bug that made these silently absent on the
   HTML document while present on the JSON API.
-- *Prompt injection* — unchanged, still not defended against. Now a
-  slightly larger risk than when the service was local-only, since the
-  attack surface includes anyone who can get text into one of the 6 feeds.
-
-**Cost and quota:** both models run on Gemini's free tier, so the limit is
-requests and tokens per minute and per day rather than money. Estimates: one
+**Cost and quota:** Claude Sonnet costs about 2 cents a question.
+`CLAUDE_DAILY_BUDGET_USD` (default 0.25) stops it after about 12 questions a day,
+and Gemini answers until midnight UTC. Embeddings and Gemini answers use the free
+tier, so their limit is requests and tokens, not money. Estimates for Gemini: one
 question is about 4,000 generation tokens plus one small embedding request;
 ingestion at `MAX_ARTICLES_PER_RUN=5` is at most about 120 embedding requests
 and 275,000 tokens a day. The account's actual limits are shown in Google AI
@@ -625,7 +633,7 @@ frontend. This is the actual path exercised to run the eval in this
 session.
 
 **Production deployment — live at `https://trendlens.adil9.tech`** since
-2026-08-17, on an 8GB/100GB VPS. `docker-compose.prod.yml` defines four
+2026-08-17, on an 8GB/100GB VPS. `docker-compose.prod.yml` defines five
 services; `docker-compose.yml` stays as the local-dev file, where Qdrant
 publishes its ports so host-run `uvicorn` can reach it.
 
@@ -633,6 +641,7 @@ publishes its ports so host-run `uvicorn` can reach it.
 |---|---|---|
 | `nginx` | TLS, static files, `/api` proxy, rate limiting | **only** service publishing ports (80/443) |
 | `backend` | FastAPI + uvicorn, single worker | internal networks only |
+| `mcp` | MCP server, same image as the backend | internal networks only, `/mcp` through nginx |
 | `qdrant` | vector store | `internal` network only |
 | `certbot` | webroot renewal loop, 12h interval | shares cert volume with nginx |
 
@@ -728,9 +737,7 @@ exec -T` into the running backend; `-T` matters because cron has no TTY and
 the container — the lock's job is to stop overlapping cron firings, so it
 belongs on the same side as the thing it guards.
 
-**Demo strategy:** `docs/demo.gif` and `docs/architecture-diagram.png` are
-still referenced and still missing. The live URL now partly covers what the
-demo GIF was for.
+**Demo strategy:** the live site, and the Claude Code plugin in `plugin/`.
 
 **Observability:** logging only — no metrics, tracing, or alerting.
 `/health` now checks Qdrant *and* the specific collection, returning 503
@@ -753,7 +760,11 @@ A running table of every significant decision:
 |---|---|---|---|
 | Vector store | Qdrant | pgvector, ChromaDB, FAISS | Native metadata filtering for time-weighting |
 | Embedding | gemini-embedding-2 (API), 768 dims | OpenAI (previous), local model, Cohere | Free tier; nothing extra to run on the server |
-| LLM | gemini-3.5-flash-lite, fallback 3.1 Flash-Lite | gemini-3.8-flash, gpt-4o-mini (previous), Groq, Cohere | Free tier with a larger allowance than 3.8 Flash |
+| Answer model | claude-sonnet-5-6, Gemini as backup | claude-haiku-5-5, Gemini only | Best eval score; a daily budget caps the cost |
+| Search control | One search by code, then Claude may search twice | Claude decides every search, or no extra search | Always grounded, and simple questions stay fast |
+| MCP server | Its own container | Inside the backend, or local only | A crash or heavy load cannot stop the site; costs about 520 MB more memory |
+| Eval data | Frozen private news copy | Made-up public articles, live news | Realistic and repeatable; others cannot rerun it |
+| Backup LLM | gemini-3.5-flash-lite, fallback 3.1 Flash-Lite | gemini-3.8-flash, gpt-4o-mini (previous), Groq, Cohere | Free tier with a larger allowance than 3.8 Flash |
 | Chunking | Recursive, 500 tokens | Fixed-size, semantic | Respects text structure, predictable size |
 | Message broker | RabbitMQ | Redis Streams, Kafka | Reliable delivery, DLQ support, right-sized |
 | Frontend | React | Vanilla HTML+HTMX, Streamlit | Polished UX for portfolio demo |

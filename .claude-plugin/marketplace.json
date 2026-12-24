@@ -1,0 +1,12 @@
+{
+  "name": "trendlens",
+  "description": "Recent tech news for Claude Code, with sources",
+  "owner": { "name": "Adil", "url": "https://github.com/rmadil9" },
+  "plugins": [
+    {
+      "name": "trendlens",
+      "source": "./plugin",
+      "description": "Search tech news from the last 30 days and write short briefs with sources"
+    }
+  ]
+}
