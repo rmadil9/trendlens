@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import feedparser
 import httpx
 
-from src.ingestion.cleaner import html_to_text, is_too_short
+from src.ingestion.cleaner import html_to_text, is_too_long, is_too_short
 from src.ingestion.feeds import Feed
 from src.storage.article_store import Article
 
@@ -67,6 +67,9 @@ def _process_entry(entry, source: str) -> Article | None:
         if not raw_text or is_too_short(raw_text):
             logger.debug("Skipping short/empty article: %s", url)
             return None
+
+    if is_too_long(raw_text):
+        return None
 
     return Article(
         url=url,
