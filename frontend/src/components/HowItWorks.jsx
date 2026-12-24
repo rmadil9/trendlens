@@ -38,7 +38,7 @@ const STEPS = [
   },
   {
     title: "Answer",
-    text: "Gemini synthesizes a response grounded in those articles, with citations.",
+    text: "Claude writes an answer from those articles, searches again if something is missing, and cites its sources.",
     Icon: ChatIcon,
   },
 ];

@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from openai import RateLimitError
+from openai import InternalServerError, RateLimitError
 
 sys.path.insert(0, ".")
 
@@ -135,7 +135,7 @@ class TestGeneratorFallback:
     def test_primary_model_answers_when_it_has_quota(self, monkeypatch):
         calls = _fake_chat_api(monkeypatch, limited_models=set())
 
-        answer = generator.generate_answer("q", [CHUNK])
+        _, answer = generator.generate_answer("q", [CHUNK])
 
         assert answer == f"answer from {generator.MODEL}"
         assert len(calls) == 1
@@ -144,10 +144,26 @@ class TestGeneratorFallback:
     def test_falls_back_when_primary_is_limited(self, monkeypatch):
         calls = _fake_chat_api(monkeypatch, limited_models={generator.MODEL})
 
-        answer = generator.generate_answer("q", [CHUNK])
+        _, answer = generator.generate_answer("q", [CHUNK])
 
         assert answer == f"answer from {generator.FALLBACK_MODEL}"
         assert [c["model"] for c in calls] == [generator.MODEL, generator.FALLBACK_MODEL]
+
+    def test_falls_back_when_primary_is_down(self, monkeypatch):
+        request = httpx.Request("POST", generator.BASE_URL)
+        overloaded = InternalServerError(
+            "overloaded", response=httpx.Response(503, request=request), body=None
+        )
+
+        def fake_call(client, model, system_prompt, user_prompt):
+            if model == generator.MODEL:
+                raise overloaded
+            return _completion("backup answer")
+
+        monkeypatch.setattr(generator, "_get_client", lambda: None)
+        monkeypatch.setattr(generator, "_call_chat_completion", fake_call)
+
+        assert generator.generate_answer("q", [CHUNK]) == (generator.FALLBACK_MODEL, "backup answer")
 
     def test_raises_limit_error_when_both_are_limited(self, monkeypatch):
         _fake_chat_api(monkeypatch, limited_models={generator.MODEL, generator.FALLBACK_MODEL})
@@ -173,7 +189,7 @@ def _raise_limit(*args, **kwargs):
 class TestLimitHandling:
 
     def test_query_returns_429_with_message(self, monkeypatch):
-        monkeypatch.setattr(query_route, "retrieve", _raise_limit)
+        monkeypatch.setattr(query_route, "answer_question", _raise_limit)
         app = FastAPI()
         app.include_router(query_route.router)
         app.dependency_overrides[get_qdrant] = lambda: None

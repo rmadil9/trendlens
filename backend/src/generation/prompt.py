@@ -5,6 +5,12 @@ NO_RELEVANT_INFO_MESSAGE = (
     "to answer your question."
 )
 
+NO_ARTICLES_MESSAGE = (
+    "I don't know based on the available articles. "
+    "No articles were found in the selected time window. "
+    "Try broadening your query or removing a time constraint."
+)
+
 
 def build_prompt(chunks: list[dict], question: str) -> tuple[str, str]:
     """

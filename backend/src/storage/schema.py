@@ -14,6 +14,13 @@ CREATE_ARTICLES_TABLE = """
     )
 """
 
+CREATE_CLAUDE_SPEND_TABLE = """
+    CREATE TABLE IF NOT EXISTS claude_spend (
+        day       TEXT PRIMARY KEY,   -- UTC date, e.g. 2026-12-24
+        cost_usd  REAL NOT NULL
+    )
+"""
+
 # Speeds up the time-range queries we'll run during retrieval
 CREATE_PUBLISHED_AT_INDEX = "CREATE INDEX IF NOT EXISTS idx_published_at ON articles(published_at)"
 CREATE_SOURCE_INDEX = "CREATE INDEX IF NOT EXISTS idx_source ON articles(source)"
@@ -23,6 +30,7 @@ CREATE_IS_EMBEDDED_INDEX = "CREATE INDEX IF NOT EXISTS idx_is_embedded ON articl
 
 def create_schema(conn: sqlite3.Connection) -> None:
     conn.execute(CREATE_ARTICLES_TABLE)
+    conn.execute(CREATE_CLAUDE_SPEND_TABLE)
     conn.execute(CREATE_PUBLISHED_AT_INDEX)
     conn.execute(CREATE_SOURCE_INDEX)
     conn.execute(CREATE_IS_EMBEDDED_INDEX)

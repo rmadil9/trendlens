@@ -1,6 +1,5 @@
 import logging
 import os
-from datetime import datetime, timezone
 
 from openai import (
     OpenAI,
@@ -13,7 +12,6 @@ from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_excep
 
 from src.errors import ProviderRateLimitError
 from src.generation.prompt import build_prompt
-from src.retrieval.sources import dedupe_sources
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +19,7 @@ logger = logging.getLogger(__name__)
 # only the HTTP client here — no request goes to OpenAI.
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 MODEL = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
-# Used when MODEL's quota is spent; each model has its own allowance.
+# Used when MODEL is out of quota or down; each model has its own allowance.
 FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "gemini-3.1-flash-lite")
 TEMPERATURE = 0.2   # low = more faithful to context, less creative invention
 # The model's hidden "thinking" counts against this cap too, so it is far above
@@ -78,10 +76,10 @@ def _call_chat_completion(client: OpenAI, model: str, system_prompt: str, user_p
 
 
 def _complete_with_fallback(system_prompt: str, user_prompt: str):
-    """Ask MODEL; if its quota is spent, ask FALLBACK_MODEL the same thing.
+    """Ask MODEL; if its quota is spent or it stays down, ask FALLBACK_MODEL.
 
-    Returns (model_used, response). Raises ProviderRateLimitError when every
-    model refuses.
+    Returns (model_used, response). When both fail, raises ProviderRateLimitError
+    if the last one was out of quota, otherwise that model's own error.
     """
     client = _get_client()
     models = list(dict.fromkeys([MODEL, FALLBACK_MODEL]))  # no double try if both are equal
@@ -89,27 +87,17 @@ def _complete_with_fallback(system_prompt: str, user_prompt: str):
     for model in models:
         try:
             return model, _call_chat_completion(client, model, system_prompt, user_prompt)
-        except RateLimitError:
-            logger.warning("Limit reached for %s", model)
+        except (RateLimitError, *_RETRYABLE) as e:
+            logger.warning("%s cannot answer: %s", model, e)
+            last_error = e
 
-    raise ProviderRateLimitError(f"Generation limit reached for: {', '.join(models)}")
+    if isinstance(last_error, RateLimitError):
+        raise ProviderRateLimitError(f"Generation limit reached for: {models[-1]}") from last_error
+    raise last_error
 
 
-def generate_answer(question: str, chunks: list[dict]) -> str:
-    """
-    Given a question and retrieved chunks, call the LLM and return
-    a cited answer.
-
-    Returns a plain string ready to print or send to the frontend.
-    Returns a fallback message if no chunks were retrieved.
-    """
-    if not chunks:
-        return (
-            "I don't know based on the available articles. "
-            "No articles were found in the selected time window. "
-            "Try broadening your query or removing a time constraint."
-        )
-
+def generate_answer(question: str, chunks: list[dict]) -> tuple[str, str]:
+    """Answer the question from `chunks` with Gemini. Returns (model_used, answer)."""
     system_prompt, user_prompt = build_prompt(chunks, question)
 
     model, response = _complete_with_fallback(system_prompt, user_prompt)
@@ -129,26 +117,4 @@ def generate_answer(question: str, chunks: list[dict]) -> str:
         response.usage.completion_tokens,
     )
 
-    return answer
-
-
-def _assemble_sources(chunks: list[dict]) -> str:
-    """
-    Render the canonical source list (see dedupe_sources) as printable text
-    for the CLI. The API renders the same list as JSON Source objects
-    instead (src/api/routes/query.py) — both read from dedupe_sources so
-    they can't disagree on which articles were cited.
-
-    Why build from chunks and not from the model's output?
-    Parsing the model's cited sources is fragile — it might paraphrase
-    a source name or drop one. The chunks are ground truth: if a chunk
-    was retrieved, its source is real. We list all retrieved sources and
-    let the model's inline citations connect claims to them.
-    """
-    lines = ["**Sources:**"]
-
-    for i, s in enumerate(dedupe_sources(chunks), start=1):
-        date_str = datetime.fromtimestamp(s["published_at"], tz=timezone.utc).strftime("%Y-%m-%d")
-        lines.append(f"[{i}] {s['source']} — {s['title']} ({date_str})\n    {s['url']}")
-
-    return "\n".join(lines)
+    return model, answer

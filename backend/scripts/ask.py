@@ -5,13 +5,14 @@ Usage:
 """
 import sys
 import logging
+from datetime import datetime, timezone
+
 from dotenv import load_dotenv
 
 load_dotenv(dotenv_path=".env")  # must run before any module reads GEMINI_API_KEY
 
 from src.storage.vector_store import get_client, ensure_collection
-from src.retrieval.retriever import retrieve
-from src.generation.generator import generate_answer, _assemble_sources
+from src.generation.answerer import answer_question
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s — %(message)s")
 
@@ -27,19 +28,15 @@ def main() -> None:
     qdrant = get_client()
     ensure_collection(qdrant)
 
-    chunks = retrieve(question, qdrant)
+    answer = answer_question(question, qdrant, time_window="week")
 
-    if not chunks:
-        print("No recent articles found for this query.")
-        print("Tip: run the ingestion pipeline first (python src/ingestion/pipeline.py)")
-        sys.exit(0)
-
-    print(f"Retrieved {len(chunks)} chunks (top score: {chunks[0]['score']:.3f})\n")
-
-    answer = generate_answer(question, chunks)
-    print(answer)
-    print()
-    print(_assemble_sources(chunks))
+    print(answer.text)
+    if answer.sources:
+        print("\nSources:")
+    for i, s in enumerate(answer.sources, start=1):
+        date = datetime.fromtimestamp(s["published_at"], tz=timezone.utc).strftime("%Y-%m-%d")
+        print(f"[{i}] {s['source']} — {s['title']} ({date})\n    {s['url']}")
+    print(f"\nAnswered by: {answer.model}")
 
 
 if __name__ == "__main__":
