@@ -25,7 +25,9 @@ not just similar content.
 4. **Retrieval** — User queries are embedded, then matched against
    chunks filtered by time window. "This week" only searches the
    last 7 days.
-5. **Generation** — Claude Sonnet 5.6 writes the answer from the retrieved
+5. **Article check** (optional) — Amazon Bedrock Guardrails scans the retrieved
+   chunks and drops any that try to give the AI orders.
+6. **Generation** — Claude Sonnet 5.6 writes the answer from the retrieved
    chunks, with citations from the Claude API, and may search twice more.
    Gemini 3.5 Flash-Lite takes over if Claude fails or its daily budget is spent.
 
@@ -43,6 +45,7 @@ tradeoffs, and engineering reasoning.
 - Docker and Docker Compose
 - Gemini API key (embeddings and backup answers)
 - Anthropic API key (answers; without it Gemini answers)
+- Optional: an AWS key and a Bedrock guardrail (article check; without them articles are not checked)
 
 ### Run locally
 ```bash
@@ -94,6 +97,7 @@ OpenAI version is described in [Design.md](Design.md#6-evaluation).
 | Embedding | gemini-embedding-2 (Google, 768 dimensions) | Free tier, isolated behind one module |
 | Vector Store | Qdrant (dense + BM25 sparse, RRF fusion) | Native metadata filtering plus hybrid search for named-entity precision |
 | Reranking | Cross-encoder (`ms-marco-MiniLM-L-6-v2`, local) | Cleans up fused candidates before generation |
+| Article check | Amazon Bedrock Guardrails | Blocks hidden orders before the model reads them |
 | Generation | claude-sonnet-5-6, backup gemini-3.5-flash-lite | Best benchmark score, built-in citations; the backup is free |
 | Backend | FastAPI (Python) | Async, auto-docs, Python-native |
 | Frontend | React + Vite | Polished interactive UI |
@@ -113,6 +117,7 @@ OpenAI version is described in [Design.md](Design.md#6-evaluation).
 - [x] Automated evals with a published benchmark
 - [x] MCP server and Claude Code plugin
 - [x] Daily Claude budget
+- [x] Article check with Amazon Bedrock Guardrails
 - [x] Hybrid retrieval (dense + BM25, RRF) with cross-encoder reranking
 - [x] CI (GitHub Actions — backend tests, frontend lint + build)
 - [x] Production Docker build — Docker stack, live at

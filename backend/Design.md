@@ -51,8 +51,9 @@ auto-updating RSS corpus.
 
 | Bucket | Features |
 |---|---|
-| MVP (built) | RSS ingestion (6 feeds), HTML cleaning + URL dedup, recursive chunking, OpenAI embeddings, Qdrant storage, time-filtered dense retrieval, GPT-4o-mini generation with citations, FastAPI backend, React frontend, cron-based auto-refresh (ingest + embed as two separate jobs), hand-scored eval harness |
-| Post-MVP (deferred, reasoned about, not built) | RabbitMQ event-driven ingestion (listed in the decisions log as the eventual replacement for cron), hybrid/reranking retrieval, query rewriting, LLM-as-judge eval, scheduled digest emails, CI/CD, production Docker build |
+| MVP (the first version, since changed) | RSS ingestion (6 feeds), HTML cleaning + URL dedup, recursive chunking, OpenAI embeddings, Qdrant storage, time-filtered dense retrieval, GPT-4o-mini generation with citations, FastAPI backend, React frontend, cron-based auto-refresh (ingest + embed as two separate jobs), hand-scored eval harness |
+| Built after the MVP | Hybrid search with reranking, CI, production Docker build, Claude answers with Gemini as backup, daily budget, automated evals with an LLM judge, MCP server, Claude Code plugin, article check with Bedrock Guardrails |
+| Deferred (reasoned about, not built) | RabbitMQ event-driven ingestion (listed in the decisions log as the eventual replacement for cron), query rewriting, scheduled digest emails, deploy-on-merge |
 | Skipped (not planned) | User auth, multi-tenancy, paywalled-source scraping, semantic response caching, streaming token-by-token responses |
 
 **Build order** (matches `docs/learning.md` and commit history):
@@ -94,9 +95,9 @@ iteration, polish.
 | `eval/` | Offline evaluation harness (separate from the running app) |
 
 **Data flow — ingestion path:**
-`run_ingest.sh` (cron, hourly at :00) → `seed_feeds.py` polls each RSS feed
+`deploy/cron/ingest.sh` (cron, hourly at :00) → `seed_feeds.py` polls each RSS feed
 → fetch + clean → insert into SQLite with `is_embedded=0` (duplicates
-silently skipped via the `url` UNIQUE constraint) → `run_embed.sh` (cron,
+silently skipped via the `url` UNIQUE constraint) → `embed.sh` (cron,
 hourly at :05, a fixed 5-minute buffer after ingest) → `pipeline.py` pulls
 all `is_embedded=0` rows → chunk → embed (Gemini) → upsert into Qdrant →
 flip `is_embedded=1`.
@@ -137,8 +138,8 @@ more in the same window → citations become `[1]`, `[2]` → JSON
   Qdrant's collection config. Swapping to a local model touches 2 files.
 - **LLM** — `CLAUDE_MODEL` picks the Claude model; `answerer.py` is the only
   place that chooses between Claude and Gemini.
-- **Vector store** — `vector_store.py` is the only module that imports the
-  `qdrant_client` SDK directly; `retriever.py` and `pipeline.py` never do.
+- **Vector store** — Qdrant calls live in `vector_store.py`, `chunk_store.py`,
+  `retriever.py` and the MCP server, so a swap means rewriting those four.
 - **Scheduling** — currently OS cron + `flock` shell scripts.
   `feeds.py`/`pipeline.py` have no knowledge of *how* they're invoked, so
   the planned RabbitMQ swap only touches the two shell entrypoints.
@@ -560,6 +561,7 @@ per-request errors return a clean 500 instead of leaking a traceback.
   `Referrer-Policy: strict-origin-when-cross-origin`, set at nginx. See
   section 9 for the inheritance bug that made these silently absent on the
   HTML document while present on the JSON API.
+
 **Cost and quota:** Claude Sonnet costs about 2 cents a question. The article check
 adds about 0.2 cents and 0.5 seconds per search, and shares the same budget.
 `CLAUDE_DAILY_BUDGET_USD` (default 0.25) stops it after about 12 questions a day,
@@ -589,11 +591,6 @@ quality) rather than part of the running application.
 `os.getenv(..., default)` calls scattered at each point of use (e.g.
 `RETRIEVAL_K` in `retriever.py`, `MAX_ARTICLES_PER_RUN` in
 `seed_feeds.py`) rather than a single centralized settings object.
-**Inconsistency worth knowing about:** `pydantic-settings` is a pinned
-dependency in `requirements.txt` but is never actually imported or used
-anywhere in `src/` — either a settings-object refactor was planned and not
-done, or it's a leftover dependency. Not urgent, but worth either using it
-or dropping it from `requirements.txt`.
 
 **Abstraction decisions:**
 - `src/storage/schema.py` holds DDL only, separate from `database.py`'s
@@ -603,30 +600,25 @@ or dropping it from `requirements.txt`.
   truth for "what counts as a cited source," consumed identically by both
   the API response (`query.py`) and the CLI (`scripts/ask.py`) — so the
   two can't silently disagree
-- Citations are assembled from retrieved-chunk metadata, never parsed from
-  the model's free-text output — parsing model output for structured data
-  is fragile; ground-truth metadata isn't
+- Sources always come from retrieved-chunk metadata. With Claude, the Citations
+  API says which chunks were used, and `claude_generator.py` numbers them. With
+  Gemini, all retrieved articles are listed
 
 **Logging approach:** Per-module `logging.getLogger(__name__)`, level
 configured once per entrypoint (`INFO` for the API/pipeline/CLI scripts,
 `WARNING` for the eval runner specifically so eval output stays about the
 answers, not Qdrant/httpx request noise). No log aggregation or structured
 logging (JSON logs) — plain text to stdout/files, redirected by the cron
-scripts into `data/logs/`.
+scripts into `logs/`.
 
-**Testing strategy:** 56 unit tests across 7 files, split from the original
-single `test_day2.py` — article store (in-memory SQLite), cleaner, fetcher
-(mocked HTTP), ingestion+storage (chunk boundaries, embedder payloads,
-Qdrant ops), retrieval components (BM25 sparse logic, point construction,
-cross-encoder sort order), retriever (time-window boundary arithmetic), and
-source dedup. Tests needing live Qdrant/Gemini are marked
+**Testing strategy:** 128 unit tests in 12 files, with every network call faked:
+ingestion, storage, search, both answer models, the article check, the MCP tools
+and the eval checks. Tests needing live Qdrant/Gemini are marked
 `@pytest.mark.integration` and excluded from CI, which runs
 `pytest -m "not integration"`. See `tests/README.md`.
 
-**Real gap:** still no coverage for generation (`prompt.py`,
-`generator.py`) or the API routes — no FastAPI `TestClient` tests for
-`/query` or `/health`. The eval harness (section 6) is the only thing
-exercising the generation path, and it's a manual check.
+**Real gap:** `/health` has no test, and `/query` is tested only for the 429
+answer. Answer quality is measured by the evals (section 6), not by unit tests.
 
 **What the tests did not catch:** every one of the three deployment bugs in
 section 9. Unit tests assert on functions; those failures lived in the
@@ -649,7 +641,9 @@ session.
 
 **Production deployment — live at `https://trendlens.adil9.tech`** since
 2026-08-17, on an 8GB/100GB VPS. `docker-compose.prod.yml` defines five
-services; `docker-compose.yml` stays as the local-dev file, where Qdrant
+services. The live server runs four of them through `docker-compose.vps.yml`,
+because another app's proxy already handles TLS there (see below).
+`docker-compose.yml` stays as the local-dev file, where Qdrant
 publishes its ports so host-run `uvicorn` can reach it.
 
 | Service | Role | Exposure |
@@ -735,8 +729,7 @@ actual responses:
 backend unit tests (`pytest -m "not integration"`, with the cross-encoder
 weights cached) and frontend lint + build. Integration tests requiring live
 Qdrant/Gemini stay local-only. Deployment itself is still manual
-(`git pull && docker compose -f docker-compose.prod.yml up -d --build`) —
-no deploy-on-merge.
+(steps in `deploy/VPS.md`) — no deploy-on-merge.
 
 **Behind an existing proxy** (`docker-compose.vps.yml`, steps in
 `deploy/VPS.md`): for a server where another app's Caddy owns ports 80/443.
@@ -745,7 +738,7 @@ and the proxy join, and takes the visitor's address from `X-Forwarded-For`,
 trusted from that network only — otherwise every visitor would share one rate
 limit. The routes and limits are snippets shared with the TLS setup.
 
-**Scheduling in production:** host crontab as the `adil` user, hourly ingest
+**Scheduling in production:** host crontab, hourly ingest
 at `:00` and embed at `:05`, via `deploy/cron/`. The scripts `docker compose
 exec -T` into the running backend; `-T` matters because cron has no TTY and
 `exec` fails outright without it. `flock` stays on the host rather than in
@@ -790,7 +783,7 @@ A running table of every significant decision:
 | Reverse proxy | nginx | Caddy | Caddy automates TLS in ~10 lines; nginx chosen deliberately for the learning value of owning certbot |
 | Origin strategy | Same-origin (`/api` path) | Split-origin (`api.` subdomain) | Deletes CORS and the BASE_URL env var entirely rather than configuring them |
 | Frontend packaging | Build artifact compiled into the nginx image | Its own container | SPA does no per-request work; a process to serve static files buys nothing |
-| Containerization | All 4 services in Docker | nginx+certbot on host, app in Docker | Repo is the deployment; reproducible on any box |
+| Containerization | Every service in Docker | nginx+certbot on host, app in Docker | Repo is the deployment; reproducible on any box |
 | Rate limiting | nginx `limit_req` | App-level (slowapi) | Rejects before a worker is allocated; the rerank blocks the event loop |
 | Network topology | Two networks, qdrant internal-only | One network | Qdrant has no auth — reachability should be structural, not conventional |
 | Deployment | Manual → GitHub Actions | CI/CD from start | Ship MVP faster, automate once stable. CI shipped 2026-07-18; deploy still manual |
@@ -798,85 +791,16 @@ A running table of every significant decision:
 ## 11. What I'd Do Differently at Scale
 
 Done since this list was written: hybrid retrieval (2026-07-13), CI
-(2026-07-18), rate limiting (2026-08-17).
+(2026-07-18), rate limiting (2026-08-17), a daily budget and an LLM judge in
+the evals (2026-12).
 
 - Qdrant clustering for availability
 - Kubernetes for multi-node deployment
 - Log aggregation (ELK or CloudWatch) — currently plain files with no rotation
 - Automated eval in CI/CD pipeline
-- LLM-as-judge for continuous quality monitoring
-- Cost alerting and budget caps on the model provider — the largest remaining gap now
-  that the API is public and unauthenticated
+- The LLM judge on live answers, not only in the evals
+- Cost alerts: a daily budget caps spending, but nothing warns when it is reached
 - User authentication
 - Deploy-on-merge rather than manual `git pull` on the server
 - Backups for the Qdrant volume and SQLite DB — neither is backed up today
 - Uptime monitoring — nothing would notice if the stack stopped serving
-
-## 12. What I Learned
-
-> **Draft, not final** — this is meant to be personal reflection, and I
-> (Claude) can only draft it from `docs/learning.md` plus this eval
-> session, not from what actually surprised *you*. `docs/learning.md`
-> has rich Day 1-3 entries but nothing logged for Day 4 (API + frontend +
-> cron) or Day 5 (eval) — worth backfilling those before treating this
-> section as done, since the best material here is usually the specific
-> moment something clicked, and only you have that for Days 4-5.
-
-**Key lessons:**
-- Retrieval and generation are separate failure surfaces with separate
-  fixes. A bad answer can come from the wrong chunks being retrieved
-  *or* the right chunks being retrieved and misused — conflating the two
-  wastes debugging time. The eval's per-query breakdown (query #7 vs.
-  #3/#15) made this concrete: #7 was a retrieval problem, #3/#15 were a
-  prompt problem, and they needed different fixes.
-- Filters and rankings are different mechanisms and can disagree without
-  either being "wrong." `parse_time_window()` correctly resolved "today"
-  and "recent" to the same cutoff, but the two queries still returned
-  different chunks — because ranking runs on the literal question
-  embedding, not the normalized time phrase. The eval's own documented
-  expectation (query #6 "should match #4") was based on not fully
-  tracing through this distinction.
-- A guardrail instruction needs to cover the partial case, not just the
-  binary case. "Refuse if you don't know" sounds complete but silently
-  assumes "know" is all-or-nothing — real multi-part questions aren't.
-- Idempotency (deterministic Qdrant point IDs from `url + chunk_index`,
-  the `is_embedded` flag as a work queue) makes cron-based retry safe by
-  construction — a failed run doesn't need special recovery logic, it
-  just re-runs.
-- **Config that validates is not config that works.** The three
-  deployment bugs in section 9 all passed `nginx -t` and the full unit
-  suite. Each was a *semantic* failure — an entrypoint that skipped its
-  init chain, a cache directory the runtime user couldn't write, a header
-  set that got silently replaced instead of extended. The only thing that
-  caught any of them was asserting on real responses from a running stack.
-  Validation checks that a config is well-formed; it cannot check that it
-  means what you intended.
-- **Silent degradation is worse than a crash, and it's the default.** All
-  three bugs failed in the quiet direction: nginx served *a* page, the
-  reranker still loaded its weights, the API still returned its headers.
-  A crash would have been found in seconds. Systems that fail soft need
-  assertions precisely because they won't tell you.
-- **Deleting a problem beats configuring it.** Same-origin deployment
-  removed the CORS question and the `BASE_URL`-per-environment question
-  outright, rather than answering each correctly. The cheapest bug is the
-  one the architecture makes unrepresentable.
-
-**What surprised me (per the Day 2-3 notes):** that embeddings are a
-one-way transformation — the LLM never sees the vector, only the payload
-text stored alongside it; that batching API calls is ~100x faster for
-the same cost, because network round-trips dominate, not computation; and
-that Qdrant's pre-filter-then-search order matters — filtering after
-search risks silently returning 0 results if the top-K-by-similarity all
-happen to be outside the time window.
-
-**What I'd do differently next time:** write the eval query set *before*
-finishing generation, not after — several of the assumptions baked into
-`test_queries.md` (like query #6's "should match #4") turned out to
-reflect a mental model of the system that wasn't quite right, and having
-the eval exist earlier would have surfaced that during design instead of
-during scoring.
-
-**How this transfers:** the retrieval/generation failure-surface split,
-the filter-vs-ranking distinction, and "guardrails need to handle partial
-cases" are not specific to news RAG — they apply to any system that
-retrieves context and then generates conditioned on it.
