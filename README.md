@@ -30,7 +30,8 @@ flowchart LR
     feeds[6 RSS feeds] -->|hourly| ingest[Clean and split] --> qdrant[(Qdrant)]
     user[Website] --> search[Hybrid search + rerank]
     qdrant --> search
-    search --> claude[Claude Sonnet 5.6]
+    search --> guard[AWS Guardrail drops articles with hidden orders]
+    guard --> claude[Claude Sonnet 5.6]
     claude -->|up to 2 more searches| search
     claude --> answer[Answer with sources]
     claude -.->|error or budget spent| gemini[Gemini] --> answer
@@ -41,9 +42,11 @@ flowchart LR
    into chunks and stored with two kinds of vectors: meaning (Gemini) and exact words (BM25).
 2. **Search.** Both kinds of search run inside the time window the user picked. A reranker keeps
    the best five passages.
-3. **Answer.** Claude reads them, may search twice more, and answers with citations from the
+3. **Check.** Amazon Bedrock Guardrails scans the passages, and drops any that try to give the
+   AI orders. It is optional, and if AWS fails the site answers without it.
+4. **Answer.** Claude reads them, may search twice more, and answers with citations from the
    Claude API. It cannot change the time window.
-4. **Stay up and on budget.** If Claude fails or the daily budget is spent, Gemini answers.
+5. **Stay up and on budget.** If Claude fails or the daily budget is spent, Gemini answers.
 
 ## Benchmark
 
@@ -153,6 +156,7 @@ validation check — is in [backend/Design.md](backend/Design.md#9-deployment).
 | Reranking | Cross-encoder (`ms-marco-MiniLM-L-6-v2`) | Cleans up hybrid candidates before generation |
 | Embedding | `gemini-embedding-2` (Google, 768 dimensions) | Free tier, isolated behind a swappable interface |
 | Generation | `claude-sonnet-5-6`, backup `gemini-3.5-flash-lite` | Best benchmark score, built-in citations; the backup is free |
+| Article check | Amazon Bedrock Guardrails | Blocks hidden orders before the model reads them |
 | MCP | Official Python SDK, stdio and Streamable HTTP | Any MCP client can use the news index |
 | Backend | FastAPI (Python) | Async, auto-docs, Python-native |
 | Frontend | React + Vite | Fast dev loop, interactive UI |
@@ -162,6 +166,8 @@ validation check — is in [backend/Design.md](backend/Design.md#9-deployment).
 
 - News only goes back 30 days, from six English-language outlets.
 - The site has no login. Rate limits and a daily Claude budget bound the cost.
+- The article check misses subtle orders: it caught the 3 planted in the benchmark, but only 1 of
+  5 others. It does not cover the MCP server.
 - The benchmark is small, and no person has checked the judge's verdicts yet.
 - No backups, no uptime alerts, and deployment is manual.
 

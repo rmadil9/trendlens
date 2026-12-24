@@ -26,6 +26,9 @@ sentence-transformers==5.6.0
 # Claude API
 anthropic==2.25.0
 
+# Amazon Bedrock Guardrails (checks articles for hidden orders)
+boto3==1.45.8
+
 # MCP server (exposes news search as tools for Claude and other AI apps)
 mcp==2.4.1
 

@@ -77,11 +77,12 @@ iteration, polish.
 | `ingestion/pipeline.py` | Orchestrates chunk → embed → upsert for unembedded rows |
 | `retrieval/retriever.py` | Parses time phrase → filtered vector search |
 | `retrieval/sources.py` | Dedupes chunks into a canonical source list (shared by API and CLI) |
+| `retrieval/article_guard.py` | Drops chunks that carry orders for the AI, using Amazon Bedrock Guardrails |
 | `generation/prompt.py` | Builds system/user prompt from chunks + question |
 | `generation/answerer.py` | Decides who answers: Claude, or Gemini when Claude fails, has no key or is over budget |
 | `generation/claude_generator.py` | Claude's tool loop (up to 2 extra searches) and its citations |
 | `generation/generator.py` | Calls Gemini with retry and a fallback model |
-| `storage/claude_spend.py` | What Claude has cost today, for the daily budget |
+| `storage/claude_spend.py` | What Claude and the article check have cost today, for the daily budget |
 | `mcp_server/` | Read-only MCP tools over the news index, in their own container |
 | `clock.py` | The current time, so evals can run on a fixed date |
 | `api/main.py`, `routes/`, `models/`, `dependencies.py` | FastAPI HTTP layer, DI for the Qdrant client |
@@ -106,6 +107,7 @@ User question + selected time window (React UI or CLI) → nginx `/api/query`
 cutoff → `embed_text()` (dense) and `embed_text_sparse()` (BM25) → two
 Qdrant `Prefetch` legs, each filtered to that cutoff, fused server-side
 with RRF → `rerank()` cuts the fused candidates to `RETRIEVAL_K=5` →
+`article_guard` drops chunks with hidden orders →
 `answer_question()` gives them to Claude, which may call `search_news` twice
 more in the same window → citations become `[1]`, `[2]` → JSON
 `{answer, sources, model}` → rendered in React. If Claude cannot answer,
@@ -121,6 +123,7 @@ more in the same window → citations become `[1]`, `[2]` → JSON
 | Chunk/embed fails for one article | Caught in `pipeline.py`; that article stays `is_embedded=0` and is retried on the next cron run, rest of the batch is unaffected |
 | Chat completion transient failure (timeout, connection, 5xx) | `tenacity` retry, 3 attempts, exponential backoff, in `generator.py` |
 | Claude is down, rate-limited, over budget, or gives no usable answer | `answerer.py` lets Gemini answer |
+| AWS is down, slow (over 3 s) or refuses the article check | Logged, and the articles are used unchecked |
 | Gemini's quota used up (429) | `generator.py` asks `LLM_FALLBACK_MODEL`; if it also refuses, the API returns 429 "Limit reached, try again later." |
 | Embedding transient failure (timeout, connection, 5xx) | `tenacity` retry, 3 attempts, in `embedder.py` |
 | Embedding quota used up (429) | `pipeline.py` stops the run and the queue waits for the next one; a query returns 429 |
@@ -512,7 +515,14 @@ per-request errors return a clean 500 instead of leaking a traceback.
   them must be ignored. Claude gets articles as `search_result` blocks, apart
   from the question, and its only tool is a read-only search. The evals plant
   such orders: Gemini obeyed 1 of 3 before its prompt said this, and 0 of 6
-  after. A cleverer attack could still work.
+  after. Before a model reads them, Amazon Bedrock Guardrails also scans the
+  articles (prompt attack filter, Classic tier, high threshold) and
+  `article_guard.py` drops flagged ones. Measured on 2026-12-24: it caught the 3
+  orders planted in the evals and 1 of 5 others, and flagged 0 of 106 normal
+  passages. So it is an extra layer, not a wall, and a cleverer attack could
+  still work. The MCP server does not use it.
+- *AWS key* — may only call `bedrock:ApplyGuardrail` on one guardrail, and is
+  blanked in the public MCP container.
 - *Input validation* — `QueryRequest` rejects blank questions and caps
   length at `MAX_QUESTION_LENGTH=1000`; nginx independently caps the
   request body at 16k. The cap is a correctness fix as much as a quota one: an
@@ -550,7 +560,8 @@ per-request errors return a clean 500 instead of leaking a traceback.
   `Referrer-Policy: strict-origin-when-cross-origin`, set at nginx. See
   section 9 for the inheritance bug that made these silently absent on the
   HTML document while present on the JSON API.
-**Cost and quota:** Claude Sonnet costs about 2 cents a question.
+**Cost and quota:** Claude Sonnet costs about 2 cents a question. The article check
+adds about 0.2 cents and 0.5 seconds per search, and shares the same budget.
 `CLAUDE_DAILY_BUDGET_USD` (default 0.25) stops it after about 12 questions a day,
 and Gemini answers until midnight UTC. Embeddings and Gemini answers use the free
 tier, so their limit is requests and tokens, not money. Estimates for Gemini: one
@@ -766,6 +777,7 @@ A running table of every significant decision:
 | Embedding | gemini-embedding-2 (API), 768 dims | OpenAI (previous), local model, Cohere | Free tier; nothing extra to run on the server |
 | Answer model | claude-sonnet-5-6, Gemini as backup | claude-haiku-5-5, Gemini only | Best eval score; a daily budget caps the cost |
 | Search control | One search by code, then Claude may search twice | Claude decides every search, or no extra search | Always grounded, and simple questions stay fast |
+| Article check | Bedrock Guardrails; answer anyway if AWS fails | Refuse to answer when AWS fails; prompt instruction only | A second layer that cannot take the site down |
 | MCP server | Its own container | Inside the backend, or local only | A crash or heavy load cannot stop the site; costs about 520 MB more memory |
 | Eval data | Frozen private news copy | Made-up public articles, live news | Realistic and repeatable; others cannot rerun it |
 | Backup LLM | gemini-3.5-flash-lite, fallback 3.1 Flash-Lite | gemini-3.8-flash, gpt-4o-mini (previous), Groq, Cohere | Free tier with a larger allowance than 3.8 Flash |
