@@ -81,6 +81,8 @@ services:
       - ./backend/.env              # GEMINI_API_KEY, for embedding the search text
     environment:
       ANTHROPIC_API_KEY: ""         # never needed here, so not handed to a public service
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
       QDRANT_HOST: qdrant
       QDRANT_PORT: "6333"
       QDRANT_COLLECTION: trendlens_gemini
