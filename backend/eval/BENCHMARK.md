@@ -40,6 +40,10 @@ article for 15 of the 15 questions that have a single one.
 One change did not work. Haiku was told to give a plain "not found" without other news. It still
 added other news on the same question ("Which company is buying Bird and Spin?") in every round.
 
+## Decision
+The live site uses Sonnet, with Gemini as the backup. It gave the best answers and wrote them faster
+than Haiku. The daily budget of $0.25 covers about 12 questions, then Gemini answers.
+
 ## Failures that remain
 - **Small additions.** Haiku wrote that Slate's truck is "priced to undercut rivals". No article says so.
 - **Goals mixed up.** Gemini wrote that Slate met its goal to begin *production* in 2026. The goal was *deliveries*.
@@ -55,4 +59,6 @@ added other news on the same question ("Which company is buying Bird and Spin?")
 - **Two checks were corrected after the first run.** One rejected a right answer, one accepted half an
   answer. All models were scored again with the corrected checks.
 - **The fixes were tested on the questions that revealed them,** not on new ones.
-- Sonnet ran once, before the prompt changes, to save money. All evals together cost $1.59.
+- **Sonnet's full run was before the prompt changes,** to save money. Afterwards it answered 9 risky
+  questions again (refusals, hidden instructions, two articles). All 9 passed the code checks; the
+  judge did not see them. All evals together cost $1.80.

@@ -36,7 +36,7 @@ PRICES = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-sonnet-5-6": (2.00, 10.00),
 }
-MODEL = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
+MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-6")
 if MODEL not in PRICES:
     # Without a price the daily spending cap could not work.
     raise RuntimeError(f"No price known for CLAUDE_MODEL={MODEL!r}. Add it to PRICES.")
@@ -44,8 +44,8 @@ if MODEL not in PRICES:
 MAX_EXTRA_SEARCHES = 2
 MAX_QUERY_CHARS = 1000
 MAX_TOKENS = 4096   # the model's hidden thinking counts against this too
-# Low effort means little thinking. Turning thinking off is about 2 seconds
-# faster, but Haiku then sometimes writes its reasoning into the answer.
+# Low effort means little thinking. Sonnet cannot turn thinking off. Haiku can,
+# but then it sometimes writes its reasoning into the answer.
 EFFORT = "low"
 # One retry at most, so a Claude outage still leaves time for the fallback
 # before nginx gives up at 120 seconds.
