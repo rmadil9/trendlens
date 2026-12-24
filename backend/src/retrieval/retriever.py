@@ -1,6 +1,6 @@
 import logging
 import os
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -14,6 +14,7 @@ from qdrant_client.models import (
     SparseVector,
 )
 
+from src import clock
 from src.ingestion.embedder import embed_text
 from src.ingestion.sparse_embedder import embed_text_sparse
 from src.retrieval.reranker import rerank
@@ -43,8 +44,7 @@ WINDOW_DAYS = {
 
 def cutoff_timestamp(time_window: str) -> int:
     days = WINDOW_DAYS.get(time_window, WINDOW_DAYS["today"])
-    now = datetime.now(tz=timezone.utc)
-    cutoff = now - timedelta(days=days)
+    cutoff = clock.utc_now() - timedelta(days=days)
     logger.info("Time window: %s (last %d days, cutoff: %s)", time_window, days, cutoff.isoformat())
     return int(cutoff.timestamp())
 

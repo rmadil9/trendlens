@@ -101,9 +101,8 @@ found and fixed during this eval pass (a prompt-instruction gap that made
 the refusal guardrail fire even after the model had already answered part
 of a multi-part question).
 
-See [eval/test_queries.md](eval/test_queries.md) for the
-full test set and [eval/results/](eval/results/) for
-detailed scoring.
+The newer, automated evals compare Gemini, Claude Haiku and Claude Sonnet on 25 questions:
+see [the benchmark](eval/BENCHMARK.md) and [how it is scored](eval/SCORING.md).
 
 ## Tech Stack
 
