@@ -1,0 +1,10 @@
+{
+  "name": "trendlens",
+  "version": "1.0.0",
+  "description": "Search tech news from the last 30 days and write short briefs with sources",
+  "author": { "name": "Adil", "url": "https://github.com/rmadil9" },
+  "homepage": "https://trendlens.adil9.tech",
+  "repository": "https://github.com/rmadil9/trendlens",
+  "license": "MIT",
+  "keywords": ["news", "tech", "mcp", "rag"]
+}

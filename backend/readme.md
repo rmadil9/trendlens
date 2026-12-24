@@ -25,9 +25,12 @@ not just similar content.
 4. **Retrieval** — User queries are embedded, then matched against
    chunks filtered by time window. "This week" only searches the
    last 7 days.
-5. **Generation** — Retrieved chunks are assembled into a prompt.
-   Gemini 3.5 Flash-Lite synthesizes an answer with source citations
-   (Gemini 3.1 Flash-Lite takes over when its limit is reached).
+5. **Generation** — Claude Sonnet 5.6 writes the answer from the retrieved
+   chunks, with citations from the Claude API, and may search twice more.
+   Gemini 3.5 Flash-Lite takes over if Claude fails or its daily budget is spent.
+
+The MCP server in `src/mcp_server` offers the same search to other AI apps:
+`python -m src.mcp_server` runs it on stdio, `--http` on port 9000.
 
 ## Architecture
 
@@ -38,14 +41,15 @@ tradeoffs, and engineering reasoning.
 
 ### Prerequisites
 - Docker and Docker Compose
-- Gemini API key
+- Gemini API key (embeddings and backup answers)
+- Anthropic API key (answers; without it Gemini answers)
 
 ### Run locally
 ```bash
 git clone https://github.com/rmadil9/trendlens.git
 cd trendlens
 cp backend/.env.example backend/.env
-# Add your GEMINI_API_KEY to backend/.env
+# Add GEMINI_API_KEY and ANTHROPIC_API_KEY to backend/.env
 
 # Start infrastructure
 docker compose up qdrant -d
@@ -66,11 +70,11 @@ npm run dev
 Open http://localhost:5173 and ask a question.
 
 ### Run the production stack
-Four containers — nginx (TLS + static + `/api` proxy), backend, qdrant,
-certbot. Only nginx publishes ports.
+Five containers: nginx (TLS + static + `/api` and `/mcp` proxy), backend, mcp,
+qdrant, certbot. Only nginx publishes ports.
 ```bash
 cp .env.example .env                    # DOMAIN, CERTBOT_EMAIL
-cp backend/.env.example backend/.env    # GEMINI_API_KEY
+cp backend/.env.example backend/.env    # GEMINI_API_KEY, ANTHROPIC_API_KEY
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 Certificate bootstrap and crontab install are in the
@@ -79,30 +83,9 @@ Certificate bootstrap and crontab install are in the
 
 ## Evaluation
 
-I tested the system against 15 curated queries across 5 categories
-(basic retrieval, time-weighting, specificity, edge cases, answer
-quality). Results below were measured on the earlier OpenAI models
-(`text-embedding-3-small`, `gpt-4o-mini`). They have not been re-measured on
-Gemini.
-
-
-| Metric | Score |
-|---|---|
-| Retrieval Precision@5 (excl. edge cases) | 82% |
-| Retrieval Precision@5 (all 15) | 68% |
-| Time-filter Accuracy | 80% (12/15) |
-| Answer Faithfulness | 87% (13/15) |
-| Citation Accuracy | ~87% |
-
-3 of the 15 queries are deliberately adversarial (off-topic / a known
-time-parsing gap) and are *expected* to score low — see
-[Design.md](Design.md#6-evaluation) for the breakdown and the one bug
-found and fixed during this eval pass (a prompt-instruction gap that made
-the refusal guardrail fire even after the model had already answered part
-of a multi-part question).
-
-The newer, automated evals compare Gemini, Claude Haiku and Claude Sonnet on 25 questions:
-see [the benchmark](eval/BENCHMARK.md) and [how it is scored](eval/SCORING.md).
+25 questions compare Gemini, Claude Haiku and Claude Sonnet on frozen news:
+[results](eval/BENCHMARK.md) and [method](eval/SCORING.md). An older, hand-scored eval of the first
+OpenAI version is described in [Design.md](Design.md#6-evaluation).
 
 ## Tech Stack
 
@@ -111,7 +94,7 @@ see [the benchmark](eval/BENCHMARK.md) and [how it is scored](eval/SCORING.md).
 | Embedding | gemini-embedding-2 (Google, 768 dimensions) | Free tier, isolated behind one module |
 | Vector Store | Qdrant (dense + BM25 sparse, RRF fusion) | Native metadata filtering plus hybrid search for named-entity precision |
 | Reranking | Cross-encoder (`ms-marco-MiniLM-L-6-v2`, local) | Cleans up fused candidates before generation |
-| Generation | gemini-3.5-flash-lite, fallback gemini-3.1-flash-lite | Free tier; the fallback has its own allowance |
+| Generation | claude-sonnet-5-6, backup gemini-3.5-flash-lite | Best benchmark score, built-in citations; the backup is free |
 | Backend | FastAPI (Python) | Async, auto-docs, Python-native |
 | Frontend | React + Vite | Polished interactive UI |
 | Web tier | nginx | TLS, static serving, `/api` proxy, edge rate limiting |
@@ -127,18 +110,18 @@ see [the benchmark](eval/BENCHMARK.md) and [how it is scored](eval/SCORING.md).
 - [x] Generation with citations
 - [x] API endpoints
 - [x] Web UI
-- [x] Evaluation (hand-scored, 15 queries — see above)
+- [x] Automated evals with a published benchmark
+- [x] MCP server and Claude Code plugin
+- [x] Daily Claude budget
 - [x] Hybrid retrieval (dense + BM25, RRF) with cross-encoder reranking
 - [x] CI (GitHub Actions — backend tests, frontend lint + build)
-- [x] Production Docker build — 4-container stack, live at
+- [x] Production Docker build — Docker stack, live at
       [trendlens.adil9.tech](https://trendlens.adil9.tech)
 - [ ] Event-driven ingestion (RabbitMQ) — still cron-based
 - [ ] Scheduled digests
 - [ ] UI polish
 - [ ] Deploy-on-merge (deployment is still a manual `git pull` on the VPS)
 - [ ] Backups for the Qdrant volume and SQLite DB
-- [ ] Cost caps / budget alerts on the public API
-- [ ] Demo GIF / architecture diagram
 
 ## Design Document
 

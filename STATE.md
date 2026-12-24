@@ -1,17 +1,9 @@
 # Loop State — TrendLens
 
-Last run: 2026-08-18 (manual, during deployment work)
+Last run: 2026-12-24 (manual, with the Claude and MCP work)
 
 ## High Priority (loop is acting or waiting on human)
 
-- **No cost cap on a public, unauthenticated API.** `POST /query` is live at
-  `https://trendlens.adil9.tech/api/query` with no auth. nginx rate-limits it
-  to 20r/m per IP, which bounds abuse but doesn't prevent it — a single IP can
-  spend ~$0.001/query, all day. There is no OpenAI budget alert and no spend
-  ceiling configured. This is the largest open risk now that the service is
-  public. Suggested action: set a hard usage limit in the OpenAI dashboard
-  (outside this repo), and decide whether the demo needs a shared-secret
-  header. Effort: small, but needs a human decision on how public this should be.
 - **Nothing is backed up.** The Qdrant volume (`trendlens_qdrant_data`) and the
   SQLite DB both live in Docker volumes on a single VPS with no snapshot, no
   export, and no off-box copy. The corpus is re-ingestible from RSS, but only
@@ -31,23 +23,20 @@ Last run: 2026-08-18 (manual, during deployment work)
 - **`MAX_ARTICLES_PER_RUN=5`** means ~120 articles/day. The feeds had a backlog
   at deploy time. Fine steady-state; raise temporarily if the corpus needs to
   catch up.
-- **Eval scoresheet is stale vs. shipped architecture.**
-  `backend/eval/results/scoresheet.md` only scores `run_20260703T122508Z.md`,
-  which predates hybrid search + reranker (shipped 2026-07-13, `f3f05ad`). A
-  newer run exists (`run_20260713T105006Z_hybrid_month.md`) but was never
-  scored against `SCORING.md`. Now re-runnable against a fresh corpus for the
-  first time since July. Effort: medium (~1-2h, manual rubric scoring).
-- **Old scoresheet #7** (weak retrieval, wrong citation on the "Alibaba/Claude
-  cloning" query) — spot-checked as fixed post-hybrid-search, never formally
-  rescored. Revisit with the scoresheet above.
-- **`docs/architecture-diagram.png` and `docs/demo.gif`** are referenced by both
-  READMEs and neither exists. The live URL partly covers the demo GIF's purpose.
-- **`pydantic-settings`** is pinned in `requirements.txt` and imported nowhere.
-  Either use it or drop it.
+- **The eval judge is not checked by a person yet.** `python -m eval.hand_check`
+  writes a sheet with 10 verdicts.
+- **Search precision is not measured** in the new evals, only whether the right
+  article was found.
 - **No deploy-on-merge.** Deployment is `git pull && docker compose -f
   docker-compose.prod.yml up -d --build` by hand on the VPS.
 
 ## Resolved since last run
+
+- ~~No cost cap on the public API~~: Claude has a daily budget
+  (`CLAUDE_DAILY_BUDGET_USD`), then Gemini's free tier answers.
+- ~~Stale eval scoresheet~~: replaced by automated evals, `backend/eval/BENCHMARK.md`.
+- ~~`pydantic-settings` pinned but unused~~: removed.
+- ~~READMEs point to a missing diagram and GIF~~: the root README has a diagram.
 
 - ~~Failing `tests/test_day2.py`~~ — that file no longer exists; the suite was
   reorganised into 7 unit files plus integration markers (`backend/tests/README.md`).

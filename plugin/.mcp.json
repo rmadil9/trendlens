@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "news": {
+      "type": "http",
+      "url": "https://trendlens.adil9.tech/mcp"
+    }
+  }
+}
