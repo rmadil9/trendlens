@@ -70,6 +70,35 @@ services:
     # memory to contend for the same cores. Scale by adding replicas behind
     # nginx if load ever justifies it, not by adding workers here.
 
+  # ── MCP server: news search as tools for Claude and other AI apps ───────────
+  mcp:
+    build:
+      context: ./backend            # same image as the backend, other command
+      dockerfile: Dockerfile
+    command: ["python", "-m", "src.mcp_server", "--http"]
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env              # GEMINI_API_KEY, for embedding the search text
+    environment:
+      ANTHROPIC_API_KEY: ""         # never needed here, so not handed to a public service
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      QDRANT_COLLECTION: trendlens_gemini
+      MCP_ALLOWED_HOSTS: ${DOMAIN}
+    # Heavy tool use must not slow the website down.
+    cpus: 2
+    healthcheck:                    # replaces the image's check, which asks port 8000
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    networks:
+      - edge                        # reachable by nginx
+      - internal                    # can reach qdrant
+    depends_on:
+      - qdrant
+
   # ── Vector store ────────────────────────────────────────────────────────────
   qdrant:
     image: qdrant/qdrant:v1.12.4

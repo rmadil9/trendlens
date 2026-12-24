@@ -3,7 +3,8 @@
 For a server where another app's Caddy already owns ports 80 and 443.
 
 ```
-browser ──HTTPS──▶ Caddy (other app) ──trendlens_proxy network──▶ nginx ──▶ backend ──▶ qdrant
+browser ──HTTPS──▶ Caddy (other app) ──trendlens_proxy network──▶ nginx ─┬▶ backend ─┬▶ qdrant
+                                                               └▶ mcp ─────┘
 ```
 
 - Nothing in TrendLens publishes a port.
@@ -122,6 +123,13 @@ Logs are in `logs/`.
 
 ```bash
 curl -fsS https://trendlens.adil9.tech/api/health
+```
+
+The MCP server, from a computer with Claude Code:
+
+```bash
+claude mcp add --transport http trendlens https://trendlens.adil9.tech/mcp
+claude mcp list          # trendlens should show as connected
 ```
 
 ## Update later
