@@ -15,7 +15,7 @@ sys.path.insert(0, ".")
 from dotenv import load_dotenv
 load_dotenv(dotenv_path=".env")
 
-from src.retrieval.retriever import _cutoff_timestamp, retrieve, WINDOW_DAYS
+from src.retrieval.retriever import cutoff_timestamp, retrieve, WINDOW_DAYS
 
 
 # ── unit tests — cutoff timestamp logic (deterministic, no services) ─────────
@@ -23,30 +23,30 @@ from src.retrieval.retriever import _cutoff_timestamp, retrieve, WINDOW_DAYS
 class TestCutoffTimestamp:
 
     def test_today_is_1_day_ago(self):
-        cutoff = _cutoff_timestamp("today")
+        cutoff = cutoff_timestamp("today")
         expected = int((datetime.now(tz=timezone.utc) - timedelta(days=1)).timestamp())
         # Allow 2-second tolerance for test execution time
         assert abs(cutoff - expected) <= 2
 
     def test_week_is_7_days_ago(self):
-        cutoff = _cutoff_timestamp("week")
+        cutoff = cutoff_timestamp("week")
         expected = int((datetime.now(tz=timezone.utc) - timedelta(days=7)).timestamp())
         assert abs(cutoff - expected) <= 2
 
     def test_month_is_30_days_ago(self):
-        cutoff = _cutoff_timestamp("month")
+        cutoff = cutoff_timestamp("month")
         expected = int((datetime.now(tz=timezone.utc) - timedelta(days=30)).timestamp())
         assert abs(cutoff - expected) <= 2
 
     def test_unknown_window_defaults_to_today(self):
-        cutoff_unknown = _cutoff_timestamp("blah")
-        cutoff_today = _cutoff_timestamp("today")
+        cutoff_unknown = cutoff_timestamp("blah")
+        cutoff_today = cutoff_timestamp("today")
         assert abs(cutoff_unknown - cutoff_today) <= 2
 
     def test_all_window_keys_are_covered(self):
         """Sanity check that every key in WINDOW_DAYS produces a valid timestamp."""
         for window in WINDOW_DAYS:
-            cutoff = _cutoff_timestamp(window)
+            cutoff = cutoff_timestamp(window)
             assert isinstance(cutoff, int)
             assert cutoff > 0
 

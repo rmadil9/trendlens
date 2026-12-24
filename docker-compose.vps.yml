@@ -34,6 +34,11 @@ services:
       file: docker-compose.prod.yml
       service: backend
 
+  mcp:
+    extends:
+      file: docker-compose.prod.yml
+      service: mcp
+
   qdrant:
     extends:
       file: docker-compose.prod.yml

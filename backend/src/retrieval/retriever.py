@@ -6,6 +6,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import (
     Filter,
     FieldCondition,
+    MatchValue,
     Range,
     Prefetch,
     FusionQuery,
@@ -40,7 +41,7 @@ WINDOW_DAYS = {
 }
 
 
-def _cutoff_timestamp(time_window: str) -> int:
+def cutoff_timestamp(time_window: str) -> int:
     days = WINDOW_DAYS.get(time_window, WINDOW_DAYS["today"])
     now = datetime.now(tz=timezone.utc)
     cutoff = now - timedelta(days=days)
@@ -48,11 +49,18 @@ def _cutoff_timestamp(time_window: str) -> int:
     return int(cutoff.timestamp())
 
 
-def retrieve(question: str, client: QdrantClient, time_window: str = "today", k: int = K) -> list[dict]:
+def retrieve(
+    question: str,
+    client: QdrantClient,
+    time_window: str = "today",
+    k: int = K,
+    source: str | None = None,
+) -> list[dict]:
     """
     Hybrid retrieval: embed the question both densely (semantic) and sparsely
     (BM25 keyword), search both legs inside Qdrant, fuse them server-side
-    with RRF, then rerank the fused candidates and cut to k.
+    with RRF, then rerank the fused candidates and cut to k. `source` keeps
+    only articles from that feed.
 
     The time filter runs INSIDE each prefetch leg (not post-filtered in
     Python) — same reasoning as before: guarantees results from the correct
@@ -61,16 +69,17 @@ def retrieve(question: str, client: QdrantClient, time_window: str = "today", k:
     Returns a list of chunk dicts (text, title, url, source, published_at,
     score, rerank_score). Returns [] if no chunks exist in the time window.
     """
-    cutoff = _cutoff_timestamp(time_window)
+    cutoff = cutoff_timestamp(time_window)
 
-    time_filter = Filter(
-        must=[
-            FieldCondition(
-                key="published_at",
-                range=Range(gte=cutoff),  # gte = greater than or equal
-            )
-        ]
-    )
+    conditions = [
+        FieldCondition(
+            key="published_at",
+            range=Range(gte=cutoff),  # gte = greater than or equal
+        )
+    ]
+    if source is not None:
+        conditions.append(FieldCondition(key="source", match=MatchValue(value=source)))
+    search_filter = Filter(must=conditions)
 
     # Same question, embedded two ways — dense for semantic similarity,
     # sparse for exact keyword/named-entity matches dense embeddings miss.
@@ -83,7 +92,7 @@ def retrieve(question: str, client: QdrantClient, time_window: str = "today", k:
             Prefetch(
                 query=dense_vector,
                 using="dense",
-                filter=time_filter,
+                filter=search_filter,
                 limit=CANDIDATES,
             ),
             Prefetch(
@@ -92,7 +101,7 @@ def retrieve(question: str, client: QdrantClient, time_window: str = "today", k:
                     values=sparse_vector["values"],
                 ),
                 using="bm25",
-                filter=time_filter,
+                filter=search_filter,
                 limit=CANDIDATES,
             ),
         ],
