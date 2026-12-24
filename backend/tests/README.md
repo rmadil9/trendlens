@@ -4,6 +4,8 @@ This suite is divided into fast, deterministic **Unit Tests** (no network/extern
 
 ## Running Tests
 
+Install once: `pip install -r requirements-dev.txt`
+
 - **Unit tests only (CI default):** `pytest -m "not integration"`
 - **Integration tests only:** `pytest -m "integration"`
 - **All tests:** `pytest`
@@ -16,6 +18,7 @@ This suite is divided into fast, deterministic **Unit Tests** (no network/extern
 - `test_ingestion_storage.py`: Tests chunker boundaries, dense embedder payload construction, and Qdrant operations.
 - `test_retrieval_components.py`: Tests BM25 sparse logic, vector point construction, and CrossEncoder reranker sorting.
 - `test_retriever.py`: Tests the string-to-timestamp time boundary logic (e.g., converting "today" into an epoch).
+- `test_seed_feeds.py`: Tests that feeds take turns under the per-run article cap.
 - `test_sources.py`: Validates the URL-based source deduplication engine.
 
 ## Integration Tests (`@pytest.mark.integration`)

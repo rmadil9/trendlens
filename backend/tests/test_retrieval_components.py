@@ -4,6 +4,8 @@ construction, and reranker ordering.
 Run: cd backend && .venv/bin/python -m pytest tests/test_hybrid.py -v
 """
 import sys
+from types import SimpleNamespace
+
 import pytest
 
 sys.path.insert(0, ".")
@@ -12,6 +14,7 @@ load_dotenv(dotenv_path=".env")
 
 from src.ingestion.sparse_embedder import embed_text_sparse, embed_chunks_sparse
 from src.storage.chunk_store import _to_point
+from src.retrieval import reranker
 from src.retrieval.reranker import rerank, _get_model
 
 
@@ -68,8 +71,8 @@ class TestReranker:
     def test_relevant_chunk_ranks_above_offtopic_chunk(self):
         question = "What did Anthropic say about Claude cloning?"
         chunks = [
-            {"text": "Europe braces for a record-breaking summer heat wave this week."},
-            {"text": "Anthropic said it is investigating reports that Alibaba cloned "
+            {"url": "https://example.com/heat", "text": "Europe braces for a record-breaking summer heat wave this week."},
+            {"url": "https://example.com/clone", "text": "Anthropic said it is investigating reports that Alibaba cloned "
                       "Claude's behavior patterns without authorization."},
         ]
         result = rerank(question, chunks, top_k=2)
@@ -77,7 +80,7 @@ class TestReranker:
 
     def test_top_k_limits_result_count(self):
         question = "What's new in AI?"
-        chunks = [{"text": f"AI news chunk number {i}"} for i in range(5)]
+        chunks = [{"url": f"https://example.com/{i}", "text": f"AI news chunk number {i}"} for i in range(5)]
         result = rerank(question, chunks, top_k=2)
         assert len(result) == 2
 
@@ -91,5 +94,16 @@ class TestReranker:
     def test_chunk_text_is_not_shortened(self):
         # The limit is for scoring only: the answer model still needs the whole chunk.
         long_text = "Anthropic released a new model. " * 200
-        result = rerank("What did Anthropic release?", [{"text": long_text}], top_k=1)
+        result = rerank("What did Anthropic release?", [{"url": "https://example.com/a", "text": long_text}], top_k=1)
         assert result[0]["text"] == long_text
+
+    def test_one_article_cannot_fill_every_slot(self, monkeypatch):
+        chunks = [{"url": "https://example.com/long", "text": f"a{i}"} for i in range(5)]
+        chunks += [{"url": f"https://example.com/{i}", "text": f"b{i}"} for i in range(3)]
+        # The long article wins every comparison: scores fall in list order.
+        fake_model = SimpleNamespace(predict=lambda pairs: list(range(len(pairs), 0, -1)))
+        monkeypatch.setattr(reranker, "_get_model", lambda: fake_model)
+
+        result = rerank("q", chunks, top_k=5)
+
+        assert [c["text"] for c in result] == ["a0", "a1", "b0", "b1", "b2"]
