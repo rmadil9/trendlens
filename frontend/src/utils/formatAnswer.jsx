@@ -1,61 +1,64 @@
-// Splits on **bold** and [Source, date]-style citations, keeping the
-// separators so we can re-render each piece as the right element.
-const INLINE_TOKEN = /(\*\*[^*]+\*\*|\[[^\]]+\])/g;
+import { formatDate, isoDate } from "./formatDate";
 
-function renderInline(text) {
-  return text.split(INLINE_TOKEN).filter(Boolean).map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={i}>{part.slice(2, -2)}</strong>;
-    }
-    if (part.startsWith("[") && part.endsWith("]")) {
-      return (
-        <span className="citation-badge" key={i}>
-          {part.slice(1, -1)}
-        </span>
-      );
-    }
-    return part;
-  });
+const BRACKETS = /\s*\[([^\]]+)\]/g;
+const BOLD = /(\*\*[^*]+\*\*)/g;
+
+// Claude's answers cite by number: [1]. Gemini's cite by name and date:
+// [TechCrunch, 2026-12-07; The Verge, 2026-12-07]. Returns the matching sources.
+function findSources(reference, sources) {
+  if (/^\d+$/.test(reference)) {
+    const source = sources[Number(reference) - 1];
+    return source ? [source] : [];
+  }
+  return sources.filter((s) => reference === `${s.source}, ${isoDate(s.published_at)}`);
 }
 
-// Turns the API's markdown-ish answer text into JSX: bullet lines become a
-// styled <ul>, everything else becomes a paragraph, with **bold** and
-// [Source, date] citations rendered inline within either.
-export function formatAnswer(text) {
-  const lines = text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  const blocks = [];
-  for (const line of lines) {
-    const bulletMatch = line.match(/^[-*]\s+(.*)/);
-    if (bulletMatch) {
-      const last = blocks[blocks.length - 1];
-      if (last && last.type === "list") {
-        last.items.push(bulletMatch[1]);
-      } else {
-        blocks.push({ type: "list", items: [bulletMatch[1]] });
+// Takes the citations out of one line. Brackets that match no source are not
+// citations we can link, so they stay in the text.
+function splitCitations(line, sources) {
+  const cites = [];
+  const text = line.replace(BRACKETS, (whole, inside) => {
+    const unknown = [];
+    for (const reference of inside.split(";").map((r) => r.trim())) {
+      const found = findSources(reference, sources);
+      if (!found.length) {
+        unknown.push(reference);
+        continue;
       }
-    } else {
-      blocks.push({ type: "para", text: line });
+      const urls = found.map((s) => s.url);
+      if (!cites.some((c) => c.urls[0] === urls[0])) {
+        cites.push({ label: `${found[0].source}, ${formatDate(found[0].published_at)}`, urls });
+      }
     }
-  }
+    if (unknown.length === inside.split(";").length) return whole;
+    return unknown.length ? ` [${unknown.join("; ")}]` : "";
+  });
+  return { text, cites };
+}
 
-  return blocks.map((block, i) => {
-    if (block.type === "list") {
-      return (
-        <ul className="answer-list" key={i}>
-          {block.items.map((item, j) => (
-            <li key={j}>{renderInline(item)}</li>
-          ))}
-        </ul>
-      );
-    }
+// Turns the API's markdown-ish text into blocks, one per line: { text, cites }.
+export function parseAnswer(answer, sources) {
+  return answer
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => splitCitations(line.replace(/^[-*]\s+/, ""), sources));
+}
+
+// Renders **bold**. The first bold phrase also gets the yellow marker, which
+// starts after `markerDelay` seconds.
+export function renderText(text, markerDelay) {
+  const parts = text.split(BOLD).filter(Boolean);
+  const isBold = (part) => part.length > 4 && part.startsWith("**") && part.endsWith("**");
+  const first = parts.findIndex(isBold);
+
+  return parts.map((part, i) => {
+    if (!isBold(part)) return part;
+    if (i !== first) return <strong key={i}>{part.slice(2, -2)}</strong>;
     return (
-      <p className="answer-para" key={i}>
-        {renderInline(block.text)}
-      </p>
+      <strong key={i} className="marker" style={{ animationDelay: `${markerDelay}s` }}>
+        {part.slice(2, -2)}
+      </strong>
     );
   });
 }

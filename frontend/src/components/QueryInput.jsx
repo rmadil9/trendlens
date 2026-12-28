@@ -1,19 +1,21 @@
-import { useRef, useState } from "react";
-
-const WINDOWS = [
-  { value: "today", label: "Today" },
-  { value: "week", label: "This week" },
-  { value: "month", label: "This month" },
-];
+import { useState } from "react";
+import { WINDOWS } from "../data/windows";
 
 const EXAMPLE_QUERIES = [
-  "What's new in AI?",
+  "What’s new in AI?",
   "Which startups raised the biggest funding rounds?",
 ];
 
-export default function QueryInput({ onSubmit, loading, timeWindow, onWindowChange }) {
+export default function QueryInput({ inputRef, onSubmit, loading, timeWindow, onWindowChange }) {
   const [question, setQuestion] = useState("");
-  const textareaRef = useRef(null);
+  const selected = WINDOWS.findIndex((w) => w.value === timeWindow);
+
+  function submit() {
+    if (loading) return;
+    const trimmed = question.trim();
+    if (trimmed) onSubmit(trimmed, timeWindow);
+    else inputRef.current?.focus();
+  }
 
   function handleKeyDown(e) {
     // Enter submits; Shift+Enter adds a newline (natural for a textarea)
@@ -23,88 +25,79 @@ export default function QueryInput({ onSubmit, loading, timeWindow, onWindowChan
     }
   }
 
-  function submit() {
-    const trimmed = question.trim();
-    if (!trimmed || loading) return;
-    onSubmit(trimmed, timeWindow);
-  }
-
   function handleExampleClick(text) {
     setQuestion(text);
-    textareaRef.current?.focus();
+    onSubmit(text, timeWindow);
   }
 
+  // Radio buttons: Tab reaches the chosen one, arrows move between them.
   function handleWindowKeyDown(e) {
-    const idx = WINDOWS.findIndex((w) => w.value === timeWindow);
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-      e.preventDefault();
-      onWindowChange(WINDOWS[(idx + 1) % WINDOWS.length].value);
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-      e.preventDefault();
-      onWindowChange(WINDOWS[(idx - 1 + WINDOWS.length) % WINDOWS.length].value);
-    }
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = (selected + step + WINDOWS.length) % WINDOWS.length;
+    onWindowChange(WINDOWS[next].value);
+    e.currentTarget.querySelectorAll("button")[next].focus();
   }
 
   return (
-    <div className="ask-section">
-      <div className="query-input-card">
-        <div
-          className="window-selector"
-          role="radiogroup"
-          aria-label="Time window"
-          onKeyDown={handleWindowKeyDown}
-        >
-          {WINDOWS.map((w) => (
-            <button
-              key={w.value}
-              type="button"
-              role="radio"
-              aria-checked={timeWindow === w.value}
-              tabIndex={timeWindow === w.value ? 0 : -1}
-              className={`window-chip${timeWindow === w.value ? " window-chip-active" : ""}`}
-              onClick={() => onWindowChange(w.value)}
-            >
-              {w.label}
-            </button>
-          ))}
-        </div>
-
+    <>
+      <div className="ask-card">
+        <label htmlFor="question">Your question</label>
         <textarea
-          ref={textareaRef}
-          className="query-textarea"
+          id="question"
+          ref={inputRef}
           placeholder="Ask about recent news trends…"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={2}
-          disabled={loading}
-          aria-label="Your question"
+          maxLength={1000}
         />
-
-        <div className="query-input-footer">
-          <span className="query-hint">Shift + Enter for new line</span>
-          <button
-            className="query-btn"
-            onClick={submit}
-            disabled={loading || !question.trim()}
+        <div className="ask-controls">
+          <div
+            className="window-switch"
+            role="radiogroup"
+            aria-label="Time window"
+            onKeyDown={handleWindowKeyDown}
           >
+            <div
+              className="window-thumb"
+              aria-hidden="true"
+              style={{ transform: `translateX(${selected * 100}%)` }}
+            />
+            {WINDOWS.map((w, i) => (
+              <button
+                key={w.value}
+                type="button"
+                role="radio"
+                aria-checked={i === selected}
+                tabIndex={i === selected ? 0 : -1}
+                onClick={() => onWindowChange(w.value)}
+              >
+                {w.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn btn-blue ask-btn" onClick={submit} disabled={loading}>
             {loading ? "Searching…" : "Ask TrendLens"}
           </button>
         </div>
       </div>
 
-      <div className="example-chips" aria-label="Example questions">
+      <div className="example-chips" role="group" aria-label="Example questions">
         {EXAMPLE_QUERIES.map((q) => (
           <button
             key={q}
             type="button"
             className="example-chip"
             onClick={() => handleExampleClick(q)}
+            disabled={loading}
           >
             {q}
           </button>
         ))}
       </div>
-    </div>
+    </>
   );
 }
